@@ -1,0 +1,222 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasRole(roleName) {
+      return signedIn() && userProfile().role == roleName;
+    }
+
+    function isHrOrAdmin() {
+      return hasRole('hr') || hasRole('admin');
+    }
+
+    function hasActivePeriod() {
+      return get(/databases/$(database)/documents/periods/current).data.active == true;
+    }
+
+    function sameDeclarationIdentity() {
+      return request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.supervisorUid == resource.data.supervisorUid
+        && request.resource.data.period == resource.data.period;
+    }
+
+    function sameDeclarationContent() {
+      return request.resource.data.ownerName == resource.data.ownerName
+        && request.resource.data.identification == resource.data.identification
+        && request.resource.data.phone == resource.data.phone
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.unit == resource.data.unit
+        && request.resource.data.appointments == resource.data.appointments
+        && request.resource.data.observations == resource.data.observations
+        && request.resource.data.version == resource.data.version
+        && request.resource.data.versionHistory == resource.data.versionHistory;
+    }
+
+    function sameSignatures() {
+      return request.resource.data.signatures == resource.data.signatures;
+    }
+
+    function auditAppendOnly() {
+      return request.resource.data.events.size() == resource.data.events.size() + 1
+        && request.resource.data.events.toSet().size() == resource.data.events.toSet().size() + 1
+        && request.resource.data.events.toSet().hasAll(resource.data.events.toSet());
+    }
+
+    function ownerSignatureCheck() {
+      return (
+        resource.data.state == 'PENDIENTE_FIRMA_DECLARANTE'
+        && request.resource.data.state == 'FIRMADA_POR_DECLARANTE'
+        && request.resource.data.signatures.size() == resource.data.signatures.size() + 1
+        && request.resource.data.signatures[resource.data.signatures.size()].uid == request.auth.uid
+        && request.resource.data.signatures[resource.data.signatures.size()].version == resource.data.version
+        && request.resource.data.signatures[resource.data.signatures.size()].kind == 'declarant'
+        && request.resource.data.signatures[resource.data.signatures.size()].hash.matches('^[a-f0-9]{64}$')
+      ) || (
+        resource.data.state == 'DEVUELTA'
+        && request.resource.data.state == 'BORRADOR'
+        && request.resource.data.version == resource.data.version + 1
+        && request.resource.data.signatures.size() == 0
+      ) || (
+        !(resource.data.state == 'DEVUELTA' && request.resource.data.state == 'BORRADOR')
+        && request.resource.data.state != 'FIRMADA_POR_DECLARANTE'
+        && request.resource.data.signatures == resource.data.signatures
+      );
+    }
+
+    function supervisorSignatureCheck() {
+      return (
+        resource.data.state == 'PENDIENTE_FIRMA_SUPERIOR'
+        && request.resource.data.state == 'FIRMADA_POR_SUPERIOR'
+        && request.resource.data.signatures.size() == resource.data.signatures.size() + 1
+        && request.resource.data.signatures[resource.data.signatures.size()].uid == request.auth.uid
+        && request.resource.data.signatures[resource.data.signatures.size()].version == resource.data.version
+        && request.resource.data.signatures[resource.data.signatures.size()].kind == 'supervisor'
+        && request.resource.data.signatures[resource.data.signatures.size()].hash.matches('^[a-f0-9]{64}$')
+        && resource.data.signatures.size() > 0
+        && request.resource.data.signatures[resource.data.signatures.size()].hash == resource.data.signatures[0].hash
+        && request.resource.data.signatures[0] == resource.data.signatures[0]
+      ) || (
+        request.resource.data.state != 'FIRMADA_POR_SUPERIOR'
+        && request.resource.data.signatures == resource.data.signatures
+      );
+    }
+
+    function ownerTransition() {
+      return hasRole('declarant')
+        && resource.data.ownerUid == request.auth.uid
+        && sameDeclarationIdentity()
+        && (
+          (resource.data.state == 'BORRADOR'
+            && request.resource.data.state in ['BORRADOR', 'VALIDADA'])
+          || (resource.data.state == 'VALIDADA'
+            && request.resource.data.state == 'PENDIENTE_FIRMA_DECLARANTE')
+          || (resource.data.state == 'PENDIENTE_FIRMA_DECLARANTE'
+            && request.resource.data.state == 'FIRMADA_POR_DECLARANTE')
+          || (resource.data.state == 'FIRMADA_POR_DECLARANTE'
+            && request.resource.data.state == 'PENDIENTE_FIRMA_SUPERIOR')
+          || (resource.data.state == 'DEVUELTA'
+            && request.resource.data.state == 'BORRADOR'
+            && request.resource.data.version == resource.data.version + 1
+            && request.resource.data.versionHistory.size() == resource.data.versionHistory.size() + 1)
+        )
+        && ownerSignatureCheck()
+        && auditAppendOnly()
+        && (
+          (request.resource.data.state == 'BORRADOR'
+            && resource.data.state == 'DEVUELTA')
+          ? true
+          : ((request.resource.data.state == 'BORRADOR'
+              && resource.data.state == 'BORRADOR'
+              && request.resource.data.version == resource.data.version
+              && request.resource.data.versionHistory == resource.data.versionHistory
+              && request.resource.data.signatures == resource.data.signatures
+              && request.resource.data.events.size() == resource.data.events.size() + 1)
+            ? true
+            : sameDeclarationContent())
+        );
+    }
+
+    function supervisorTransition() {
+      return hasRole('supervisor')
+        && resource.data.supervisorUid == request.auth.uid
+        && sameDeclarationIdentity()
+        && sameDeclarationContent()
+        && supervisorSignatureCheck()
+        && auditAppendOnly()
+        && (
+          (resource.data.state == 'PENDIENTE_FIRMA_SUPERIOR'
+            && (request.resource.data.state == 'FIRMADA_POR_SUPERIOR'
+              || (request.resource.data.state == 'DEVUELTA'
+                && request.resource.data.returnObservation is string
+                && request.resource.data.returnObservation.size() > 0)))
+          || (resource.data.state == 'FIRMADA_POR_SUPERIOR'
+            && request.resource.data.state == 'ENVIADA_A_RRHH')
+        );
+    }
+
+    function hrTransition() {
+      return (hasRole('hr') || hasRole('admin'))
+        && sameDeclarationIdentity()
+        && sameDeclarationContent()
+        && sameSignatures()
+        && auditAppendOnly()
+        && (
+          (resource.data.state == 'ENVIADA_A_RRHH'
+            && request.resource.data.state == 'RECIBIDA_RRHH')
+          || (resource.data.state == 'RECIBIDA_RRHH'
+            && request.resource.data.state == 'FINALIZADA')
+          || (resource.data.state == 'FINALIZADA'
+            && request.resource.data.state == 'FINALIZADA')
+        );
+    }
+
+    function adminTransition() {
+      return hasRole('admin')
+        && sameDeclarationIdentity()
+        && sameDeclarationContent()
+        && sameSignatures()
+        && auditAppendOnly()
+        && (
+          (request.resource.data.state == 'ANULADA'
+            && resource.data.state != 'FINALIZADA'
+            && resource.data.state != 'ANULADA')
+          || (resource.data.state == 'FINALIZADA'
+            && request.resource.data.state == 'FINALIZADA')
+        );
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && (request.auth.uid == userId || hasRole('admin'));
+      // Los perfiles y roles se provisionan desde la consola administrativa.
+      allow create, update, delete: if hasRole('admin');
+    }
+
+    match /periods/{periodId} {
+      allow read: if signedIn();
+      allow create, update, delete: if hasRole('admin');
+    }
+
+    match /units/{unitId} {
+      allow read: if signedIn();
+      allow create, update, delete: if hasRole('admin');
+    }
+
+    match /declarations/{declarationId} {
+      allow create: if signedIn()
+        && hasRole('declarant')
+        && hasActivePeriod()
+        && request.resource.data.period == get(/databases/$(database)/documents/periods/current).data.name
+        && request.resource.data.supervisorUid is string
+        && request.resource.data.supervisorUid.size() > 0
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.id == declarationId
+        && request.resource.data.state == 'BORRADOR'
+        && request.resource.data.version == 1;
+
+      allow read: if signedIn() && (
+        resource.data.ownerUid == request.auth.uid
+        || (resource.data.supervisorUid == request.auth.uid
+          && resource.data.state in ['PENDIENTE_FIRMA_SUPERIOR', 'FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH', 'DEVUELTA'])
+        || isHrOrAdmin()
+      );
+
+      allow update: if signedIn() && (
+        ownerTransition()
+        || supervisorTransition()
+        || hrTransition()
+        || adminTransition()
+      );
+
+      allow delete: if false;
+    }
+  }
+}

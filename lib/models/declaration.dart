@@ -1,0 +1,327 @@
+/// Representa un bloque horario de un nombramiento.
+class ScheduleBlock {
+  const ScheduleBlock({
+    required this.day,
+    required this.startTime,
+    required this.endTime,
+    this.institution = '',
+  });
+
+  final String day;
+  final String startTime;
+  final String endTime;
+  final String institution;
+
+  /// Convierte el bloque a un mapa que se puede guardar en JSON o Firestore.
+  Map<String, dynamic> toMap() => {
+        'day': day,
+        'startTime': startTime,
+        'endTime': endTime,
+        'institution': institution,
+      };
+
+  /// Crea un bloque a partir de los datos guardados.
+  factory ScheduleBlock.fromMap(Map<String, dynamic> map) => ScheduleBlock(
+        day: (map['day'] ?? 'Lunes').toString(),
+        startTime: (map['startTime'] ?? '08:00').toString(),
+        endTime: (map['endTime'] ?? '09:00').toString(),
+        institution: (map['institution'] ?? '').toString(),
+      );
+}
+
+/// Representa un nombramiento propio o un trabajo en otra institución.
+class Appointment {
+  const Appointment({
+    required this.workplace,
+    required this.position,
+    required this.expectedWeeklyHours,
+    required this.validFrom,
+    required this.validTo,
+    this.isExternal = false,
+    this.blocks = const [],
+  });
+
+  final String workplace;
+  final String position;
+  final double expectedWeeklyHours;
+  final String validFrom;
+  final String validTo;
+  final bool isExternal;
+  final List<ScheduleBlock> blocks;
+
+  /// Convierte el nombramiento y sus bloques a un mapa serializable.
+  Map<String, dynamic> toMap() => {
+        'workplace': workplace,
+        'position': position,
+        'expectedWeeklyHours': expectedWeeklyHours,
+        'validFrom': validFrom,
+        'validTo': validTo,
+        'isExternal': isExternal,
+        'blocks': blocks.map((block) => block.toMap()).toList(),
+      };
+
+  /// Reconstruye el nombramiento guardado.
+  factory Appointment.fromMap(Map<String, dynamic> map) => Appointment(
+        workplace: (map['workplace'] ?? '').toString(),
+        position: (map['position'] ?? '').toString(),
+        expectedWeeklyHours:
+            (map['expectedWeeklyHours'] as num?)?.toDouble() ?? 0,
+        validFrom: (map['validFrom'] ?? '').toString(),
+        validTo: (map['validTo'] ?? '').toString(),
+        isExternal: map['isExternal'] == true,
+        blocks: ((map['blocks'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((item) => ScheduleBlock.fromMap(
+                  Map<String, dynamic>.from(item),
+                ))
+            .toList(),
+      );
+}
+
+/// Registra una firma interna asociada a una versión concreta.
+class SignatureRecord {
+  const SignatureRecord({
+    required this.uid,
+    required this.name,
+    required this.dateTime,
+    required this.version,
+    required this.signatureId,
+    required this.hash,
+    required this.kind,
+  });
+
+  final String uid;
+  final String name;
+  final String dateTime;
+  final int version;
+  final String signatureId;
+  final String hash;
+  final String kind;
+
+  /// Convierte el registro de firma a un mapa.
+  Map<String, dynamic> toMap() => {
+        'uid': uid,
+        'name': name,
+        'dateTime': dateTime,
+        'version': version,
+        'signatureId': signatureId,
+        'hash': hash,
+        'kind': kind,
+      };
+
+  /// Reconstruye una firma previamente guardada.
+  factory SignatureRecord.fromMap(Map<String, dynamic> map) =>
+      SignatureRecord(
+        uid: (map['uid'] ?? '').toString(),
+        name: (map['name'] ?? '').toString(),
+        dateTime: (map['dateTime'] ?? '').toString(),
+        version: (map['version'] as num?)?.toInt() ?? 1,
+        signatureId: (map['signatureId'] ?? '').toString(),
+        hash: (map['hash'] ?? '').toString(),
+        kind: (map['kind'] ?? '').toString(),
+      );
+}
+
+/// Registra una acción para la trazabilidad del trámite.
+class AuditEvent {
+  const AuditEvent({
+    required this.event,
+    required this.userId,
+    required this.userName,
+    required this.dateTime,
+    required this.version,
+    required this.previousState,
+    required this.newState,
+    this.observation = '',
+  });
+
+  final String event;
+  final String userId;
+  final String userName;
+  final String dateTime;
+  final int version;
+  final String previousState;
+  final String newState;
+  final String observation;
+
+  /// Convierte el evento de auditoría a un mapa.
+  Map<String, dynamic> toMap() => {
+        'event': event,
+        'userId': userId,
+        'userName': userName,
+        'dateTime': dateTime,
+        'version': version,
+        'previousState': previousState,
+        'newState': newState,
+        'observation': observation,
+      };
+
+  /// Crea un evento de auditoría desde los datos guardados.
+  factory AuditEvent.fromMap(Map<String, dynamic> map) => AuditEvent(
+        event: (map['event'] ?? '').toString(),
+        userId: (map['userId'] ?? '').toString(),
+        userName: (map['userName'] ?? '').toString(),
+        dateTime: (map['dateTime'] ?? '').toString(),
+        version: (map['version'] as num?)?.toInt() ?? 1,
+        previousState: (map['previousState'] ?? '').toString(),
+        newState: (map['newState'] ?? '').toString(),
+        observation: (map['observation'] ?? '').toString(),
+      );
+}
+
+/// Contiene los datos, estado, firmas e historial de una declaración.
+class Declaration {
+  const Declaration({
+    required this.id,
+    required this.ownerUid,
+    required this.ownerName,
+    required this.identification,
+    required this.phone,
+    required this.email,
+    required this.unit,
+    required this.period,
+    required this.state,
+    required this.version,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.currentResponsible,
+    required this.appointments,
+    required this.observations,
+    this.supervisorUid = '',
+    this.returnObservation = '',
+    this.signatures = const [],
+    this.events = const [],
+    this.versionHistory = const [],
+  });
+
+  final String id;
+  final String ownerUid;
+  final String ownerName;
+  final String identification;
+  final String phone;
+  final String email;
+  final String unit;
+  final String period;
+  final String state;
+  final int version;
+  final String createdAt;
+  final String updatedAt;
+  final String currentResponsible;
+  final String supervisorUid;
+  final String observations;
+  final String returnObservation;
+  final List<Appointment> appointments;
+  final List<SignatureRecord> signatures;
+  final List<AuditEvent> events;
+  final List<Map<String, dynamic>> versionHistory;
+
+  /// Convierte la declaración completa al formato de almacenamiento.
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'ownerUid': ownerUid,
+        'ownerName': ownerName,
+        'identification': identification,
+        'phone': phone,
+        'email': email,
+        'unit': unit,
+        'period': period,
+        'state': state,
+        'version': version,
+        'createdAt': createdAt,
+        'updatedAt': updatedAt,
+        'currentResponsible': currentResponsible,
+        'supervisorUid': supervisorUid,
+        'observations': observations,
+        'returnObservation': returnObservation,
+        'appointments': appointments.map((item) => item.toMap()).toList(),
+        'signatures': signatures.map((item) => item.toMap()).toList(),
+        'events': events.map((item) => item.toMap()).toList(),
+        'versionHistory': versionHistory,
+      };
+
+  /// Crea una declaración a partir de JSON o de un documento de Firestore.
+  factory Declaration.fromMap(Map<String, dynamic> map) => Declaration(
+        id: (map['id'] ?? '').toString(),
+        ownerUid: (map['ownerUid'] ?? '').toString(),
+        ownerName: (map['ownerName'] ?? '').toString(),
+        identification: (map['identification'] ?? '').toString(),
+        phone: (map['phone'] ?? '').toString(),
+        email: (map['email'] ?? '').toString(),
+        unit: (map['unit'] ?? '').toString(),
+        period: (map['period'] ?? '').toString(),
+        state: (map['state'] ?? 'BORRADOR').toString(),
+        version: (map['version'] as num?)?.toInt() ?? 1,
+        createdAt: (map['createdAt'] ?? '').toString(),
+        updatedAt: (map['updatedAt'] ?? '').toString(),
+        currentResponsible: (map['currentResponsible'] ?? '').toString(),
+        supervisorUid: (map['supervisorUid'] ?? '').toString(),
+        observations: (map['observations'] ?? '').toString(),
+        returnObservation: (map['returnObservation'] ?? '').toString(),
+        appointments: ((map['appointments'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((item) => Appointment.fromMap(
+                  Map<String, dynamic>.from(item),
+                ))
+            .toList(),
+        signatures: ((map['signatures'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((item) => SignatureRecord.fromMap(
+                  Map<String, dynamic>.from(item),
+                ))
+            .toList(),
+        events: ((map['events'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((item) => AuditEvent.fromMap(
+                  Map<String, dynamic>.from(item),
+                ))
+            .toList(),
+        versionHistory: ((map['versionHistory'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList(),
+      );
+
+  /// Crea una copia con los campos modificados, conservando los demás.
+  Declaration copyWith({
+    String? ownerUid,
+    String? ownerName,
+    String? identification,
+    String? phone,
+    String? email,
+    String? unit,
+    String? period,
+    String? state,
+    int? version,
+    String? updatedAt,
+    String? currentResponsible,
+    String? supervisorUid,
+    String? observations,
+    String? returnObservation,
+    List<Appointment>? appointments,
+    List<SignatureRecord>? signatures,
+    List<AuditEvent>? events,
+    List<Map<String, dynamic>>? versionHistory,
+  }) =>
+      Declaration(
+        id: id,
+        ownerUid: ownerUid ?? this.ownerUid,
+        ownerName: ownerName ?? this.ownerName,
+        identification: identification ?? this.identification,
+        phone: phone ?? this.phone,
+        email: email ?? this.email,
+        unit: unit ?? this.unit,
+        period: period ?? this.period,
+        state: state ?? this.state,
+        version: version ?? this.version,
+        createdAt: createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+        currentResponsible: currentResponsible ?? this.currentResponsible,
+        supervisorUid: supervisorUid ?? this.supervisorUid,
+        observations: observations ?? this.observations,
+        returnObservation: returnObservation ?? this.returnObservation,
+        appointments: appointments ?? this.appointments,
+        signatures: signatures ?? this.signatures,
+        events: events ?? this.events,
+        versionHistory: versionHistory ?? this.versionHistory,
+      );
+}
