@@ -105,7 +105,7 @@ class _AppShellState extends State<AppShell> {
                       const SizedBox(width: 9),
                       Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text(currentUser.name, style: const TextStyle(fontSize: 12, color: Color(0xFF203E4D), fontWeight: FontWeight.w700)),
-                        Text(currentUser.role.label, style: const TextStyle(fontSize: 10, color: Color(0xFF76858F))),
+                        Text('${currentUser.role.label} · ${currentUser.campusName.isEmpty ? currentUser.unit : currentUser.campusName}', style: const TextStyle(fontSize: 10, color: Color(0xFF76858F))),
                       ]),
                       const SizedBox(width: 5),
                       const Icon(Icons.keyboard_arrow_down, color: Color(0xFF667784), size: 19),

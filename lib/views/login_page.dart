@@ -84,7 +84,7 @@ class _LoginPageState extends State<LoginPage> {
                                   style: TextStyle(color: Colors.white, fontSize: 17, height: 1.45, fontWeight: FontWeight.w500),
                                 ),
                                 const SizedBox(height: 14),
-                                const Text('Universidad de Costa Rica · Sede del Sur', style: TextStyle(color: Colors.white70, height: 1.4)),
+                                const Text('Universidad de Costa Rica · Plataforma multisedes', style: TextStyle(color: Colors.white70, height: 1.4)),
                               ]),
                               if (!compact) const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                 Divider(color: Colors.white24),
@@ -113,6 +113,30 @@ class _LoginPageState extends State<LoginPage> {
                                 const SizedBox(height: 7),
                                 Text(isDemo ? 'Ingrese al modo de demostración para explorar el flujo completo.' : 'Ingrese con su cuenta institucional habilitada.', style: const TextStyle(color: Color(0xFF647581), height: 1.5)),
                                 const SizedBox(height: 26),
+                                if (!isDemo) ...[
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF0F7F6),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: const Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Icon(Icons.info_outline, color: Color(0xFF27645F), size: 18),
+                                        SizedBox(width: 9),
+                                        Expanded(
+                                          child: Text(
+                                            'La sede se obtiene del perfil asignado por la administración. No se elige desde el inicio de sesión.',
+                                            style: TextStyle(color: Color(0xFF27645F), fontSize: 12, height: 1.45),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 15),
+                                ],
                                 if (isDemo) ...[
                                   const Text('Rol de demostración', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF344D5C))),
                                   const SizedBox(height: 8),

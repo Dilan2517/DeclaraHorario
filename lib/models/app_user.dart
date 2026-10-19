@@ -13,12 +13,12 @@ extension UserRoleText on UserRole {
       case UserRole.hr:
         return 'Administración / RR. HH.';
       case UserRole.admin:
-        return 'Administrador';
+        return 'Administrador general';
     }
   }
 }
 
-/// Datos básicos de la sesión autenticada.
+/// Datos de la sesión, incluida la sede asignada en el perfil institucional.
 class AppUser {
   const AppUser({
     required this.uid,
@@ -29,6 +29,8 @@ class AppUser {
     this.identification = '',
     this.phone = '',
     this.supervisorUid = '',
+    this.campusId = '',
+    this.campusName = '',
   });
 
   final String uid;
@@ -39,6 +41,12 @@ class AppUser {
   final String identification;
   final String phone;
   final String supervisorUid;
+
+  /// Identificador estable de la sede, por ejemplo `sur` o `pacifico`.
+  final String campusId;
+
+  /// Nombre que se muestra al usuario; se obtiene de su perfil autorizado.
+  final String campusName;
 
   /// Convierte el documento de perfil de Firestore en un usuario.
   factory AppUser.fromMap(String uid, Map<String, dynamic> data) {
@@ -51,12 +59,17 @@ class AppUser {
       identification: (data['identification'] ?? '').toString(),
       phone: (data['phone'] ?? '').toString(),
       supervisorUid: (data['supervisorUid'] ?? '').toString(),
+      campusId: (data['campusId'] ?? '').toString().trim(),
+      campusName: (data['campusName'] ?? '').toString().trim(),
     );
   }
 
-  /// Interpreta el rol almacenado en el perfil.
+  /// Convierte únicamente roles conocidos; nunca asigna un rol por defecto.
   static UserRole _parseRole(String? value) {
-    switch (value?.toLowerCase()) {
+    switch (value?.trim().toLowerCase()) {
+      case 'declarant':
+      case 'declarante':
+        return UserRole.declarant;
       case 'supervisor':
         return UserRole.supervisor;
       case 'hr':
@@ -66,7 +79,7 @@ class AppUser {
       case 'administrator':
         return UserRole.admin;
       default:
-        return UserRole.declarant;
+        throw FormatException('El perfil tiene un rol desconocido: ${value ?? '(vacío)'}.');
     }
   }
 }

@@ -48,6 +48,8 @@ class DemoAuthService implements AuthService {
       identification: demoRole == UserRole.declarant ? '1-1111-1111' : '',
       phone: demoRole == UserRole.declarant ? '8888-1000' : '',
       supervisorUid: 'demo-supervisor',
+      campusId: 'sur',
+      campusName: 'Sede del Sur',
     );
   }
 
@@ -68,35 +70,67 @@ class FirebaseAuthService implements AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
-  /// Inicia sesión y consulta el rol en users/{uid}.
+  /// Inicia sesión y valida que exista un perfil activo con rol y sede asignados.
   @override
   Future<AppUser> signIn(
     String email,
     String password,
     UserRole demoRole,
   ) async {
+    late final UserCredential credential;
     try {
-      final credential = await _auth.signInWithEmailAndPassword(
+      credential = await _auth.signInWithEmailAndPassword(
         email: email.trim(),
         password: password,
       );
-      final firebaseUser = credential.user;
-      if (firebaseUser == null) {
-        throw Exception('Firebase no devolvió un usuario autenticado.');
-      }
+    } on FirebaseAuthException catch (error) {
+      throw Exception(_authMessage(error.code));
+    }
+
+    final firebaseUser = credential.user;
+    if (firebaseUser == null) {
+      await _auth.signOut();
+      throw Exception('Firebase no devolvió un usuario autenticado.');
+    }
+
+    try {
       final profile = await _firestore.collection('users').doc(firebaseUser.uid).get();
       if (!profile.exists || profile.data() == null) {
-        await _auth.signOut();
         throw Exception(
-          'La cuenta inició sesión, pero no tiene perfil en users/{uid}. Solicite al administrador que lo cree.',
+          'La cuenta inició sesión, pero no tiene perfil en users/{uid}. '
+          'El administrador debe crear el perfil y asignarle una sede.',
         );
       }
+
       final data = profile.data()!;
+      if (data['active'] == false) {
+        throw Exception('Esta cuenta está deshabilitada. Contacte al administrador.');
+      }
+
+      final role = (data['role'] ?? '').toString().trim().toLowerCase();
+      const validRoles = {
+        'declarant', 'declarante', 'supervisor', 'hr', 'rrhh', 'admin', 'administrator',
+      };
+      if (!validRoles.contains(role)) {
+        throw Exception('El perfil no tiene un rol válido. Contacte al administrador.');
+      }
+
+      final campusId = (data['campusId'] ?? '').toString().trim();
+      final campusName = (data['campusName'] ?? '').toString().trim();
+      if (campusId.isEmpty || campusName.isEmpty) {
+        throw Exception(
+          'El perfil no tiene una sede asignada. El administrador debe completar '
+          'campusId y campusName en users/{uid}.',
+        );
+      }
+
       data['email'] ??= firebaseUser.email ?? email.trim();
       data['name'] ??= firebaseUser.displayName ?? firebaseUser.email ?? '';
       return AppUser.fromMap(firebaseUser.uid, data);
-    } on FirebaseAuthException catch (error) {
-      throw Exception(_authMessage(error.code));
+    } catch (_) {
+      // Si falta el perfil o sus datos son inválidos, no dejamos una sesión parcial.
+      await _auth.signOut();
+      rethrow;
     }
   }
 
@@ -110,6 +144,8 @@ class FirebaseAuthService implements AuthService {
       case 'wrong-password':
       case 'user-not-found':
         return 'Correo o contraseña incorrectos.';
+      case 'invalid-email':
+        return 'El correo electrónico no tiene un formato válido.';
       case 'user-disabled':
         return 'Esta cuenta está deshabilitada.';
       case 'too-many-requests':
@@ -117,7 +153,7 @@ class FirebaseAuthService implements AuthService {
       case 'network-request-failed':
         return 'No se pudo conectar. Revise su conexión a Internet.';
       default:
-        return 'No fue posible iniciar sesión ($code). Revise Firebase Authentication.';
+        return 'No fue posible iniciar sesión ($code). Revise la configuración de Firebase.';
     }
   }
 }
