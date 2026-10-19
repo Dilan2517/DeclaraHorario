@@ -188,6 +188,7 @@ class Declaration {
     required this.appointments,
     required this.observations,
     this.supervisorUid = '',
+    this.campusId = '',
     this.returnObservation = '',
     this.signatures = const [],
     this.events = const [],
@@ -208,6 +209,8 @@ class Declaration {
   final String updatedAt;
   final String currentResponsible;
   final String supervisorUid;
+  /// Identificador estable de la sede a la que pertenece la declaración.
+  final String campusId;
   final String observations;
   final String returnObservation;
   final List<Appointment> appointments;
@@ -231,6 +234,7 @@ class Declaration {
         'updatedAt': updatedAt,
         'currentResponsible': currentResponsible,
         'supervisorUid': supervisorUid,
+        'campusId': campusId,
         'observations': observations,
         'returnObservation': returnObservation,
         'appointments': appointments.map((item) => item.toMap()).toList(),
@@ -255,6 +259,7 @@ class Declaration {
         updatedAt: (map['updatedAt'] ?? '').toString(),
         currentResponsible: (map['currentResponsible'] ?? '').toString(),
         supervisorUid: (map['supervisorUid'] ?? '').toString(),
+        campusId: (map['campusId'] ?? '').toString(),
         observations: (map['observations'] ?? '').toString(),
         returnObservation: (map['returnObservation'] ?? '').toString(),
         appointments: ((map['appointments'] as List?) ?? const [])
@@ -295,6 +300,7 @@ class Declaration {
     String? updatedAt,
     String? currentResponsible,
     String? supervisorUid,
+    String? campusId,
     String? observations,
     String? returnObservation,
     List<Appointment>? appointments,
@@ -317,6 +323,7 @@ class Declaration {
         updatedAt: updatedAt ?? this.updatedAt,
         currentResponsible: currentResponsible ?? this.currentResponsible,
         supervisorUid: supervisorUid ?? this.supervisorUid,
+        campusId: campusId ?? this.campusId,
         observations: observations ?? this.observations,
         returnObservation: returnObservation ?? this.returnObservation,
         appointments: appointments ?? this.appointments,

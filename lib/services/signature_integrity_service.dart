@@ -19,6 +19,7 @@ class SignatureIntegrityService {
       'period': declaration.period,
       'version': declaration.version,
       'supervisorUid': declaration.supervisorUid,
+      'campusId': declaration.campusId,
       'observations': declaration.observations,
       'appointments': declaration.appointments.map((item) => item.toMap()).toList(),
     };

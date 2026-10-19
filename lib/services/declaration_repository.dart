@@ -160,7 +160,10 @@ class DeclarationRepository {
   Future<List<Declaration>> listFor(AppUser user) async {
     if (!useFirebase) {
       final all = await _readLocal();
-      final filtered = all.where((item) {
+      final sameCampus = user.role == UserRole.admin
+          ? all
+          : all.where((item) => item.campusId == user.campusId).toList();
+      final filtered = sameCampus.where((item) {
         switch (user.role) {
           case UserRole.declarant:
             return item.ownerUid == user.uid;
@@ -177,6 +180,11 @@ class DeclarationRepository {
     }
 
     Query<Map<String, dynamic>> query = _firestore.collection('declarations');
+    // El administrador general puede consultar todas las sedes.
+    // Los demás roles quedan limitados a la sede asignada en su perfil.
+    if (user.role != UserRole.admin) {
+      query = query.where('campusId', isEqualTo: user.campusId);
+    }
     if (user.role == UserRole.declarant) {
       query = query.where('ownerUid', isEqualTo: user.uid);
     } else if (user.role == UserRole.supervisor) {
@@ -194,6 +202,11 @@ class DeclarationRepository {
   Stream<List<Declaration>> watchFor(AppUser user) {
     if (!useFirebase) return const Stream.empty();
     Query<Map<String, dynamic>> query = _firestore.collection('declarations');
+    // El administrador general puede consultar todas las sedes.
+    // Los demás roles quedan limitados a la sede asignada en su perfil.
+    if (user.role != UserRole.admin) {
+      query = query.where('campusId', isEqualTo: user.campusId);
+    }
     if (user.role == UserRole.declarant) {
       query = query.where('ownerUid', isEqualTo: user.uid);
     } else if (user.role == UserRole.supervisor) {

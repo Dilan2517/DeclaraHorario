@@ -34,6 +34,7 @@ mixin DeclarationActions on AppControllerBase {
       supervisorUid: currentUser.supervisorUid.isEmpty
           ? (isDemo ? 'demo-supervisor' : '')
           : currentUser.supervisorUid,
+      campusId: currentUser.campusId,
       appointments: draft.appointments,
       observations: draft.observations,
       events: [
