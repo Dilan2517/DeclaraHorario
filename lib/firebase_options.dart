@@ -17,12 +17,14 @@ class DefaultFirebaseOptions {
   }
 
   /// Valores de marcador, no corresponden a un proyecto real de Firebase.
+
   static const FirebaseOptions web = FirebaseOptions(
-    apiKey: 'REEMPLAZAR_CON_FLUTTERFIRE',
-    appId: '1:000000000000:web:reemplazar',
-    messagingSenderId: '000000000000',
-    projectId: 'REEMPLAZAR_CON_FLUTTERFIRE',
-    authDomain: 'REEMPLAZAR_CON_FLUTTERFIRE.firebaseapp.com',
-    storageBucket: 'REEMPLAZAR_CON_FLUTTERFIRE.firebasestorage.app',
+    apiKey: 'AIzaSyAnN1tn78zPErZjkTZKa7gnuroOBCSeELk',
+    appId: '1:1000297939955:web:b07f0af81ecab1ef2f0886',
+    messagingSenderId: '1000297939955',
+    projectId: 'declarahorario-ucr',
+    authDomain: 'declarahorario-ucr.firebaseapp.com',
+    storageBucket: 'declarahorario-ucr.firebasestorage.app',
+    measurementId: 'G-1DFND0XZDG',
   );
 }
