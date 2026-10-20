@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/app_message.dart';
 import '../controllers/app_controller.dart';
 import '../models/app_user.dart';
 import '../models/declaration.dart';
 import 'declaration_detail_dialog.dart';
 import 'user_management_panel.dart';
 import 'declaration_form_page.dart';
+import 'my_account_page.dart';
+import 'classrooms_page.dart';
 
 /// Estructura principal con navegación, resumen y lista de trámites.
 class AppShell extends StatefulWidget {
@@ -46,7 +49,9 @@ class _AppShellState extends State<AppShell> {
     final items = <String>['Resumen', 'Declaraciones'];
     if (currentUser.role == UserRole.supervisor) items.add('Bandeja de revisión');
     if (currentUser.role == UserRole.hr) items.add('Recepción RR. HH.');
-    if (currentUser.role == UserRole.admin) items.addAll(['Recepción RR. HH.', 'Administración', 'Auditoría']);
+    if (currentUser.role == UserRole.admin) items.addAll(['Administración', 'Aulas', 'Auditoría']);
+    if (currentUser.role == UserRole.declarant) items.add('Aulas');
+    items.add('Mi cuenta');
     return items;
   }
 
@@ -145,6 +150,8 @@ class _AppShellState extends State<AppShell> {
               'Recepción RR. HH.' => Icons.inbox_outlined,
               'Administración' => Icons.settings_outlined,
               'Auditoría' => Icons.manage_search_outlined,
+              'Mi cuenta' => Icons.account_circle_outlined,
+              'Aulas' => Icons.meeting_room_outlined,
               _ => Icons.circle_outlined,
             };
             return Padding(
@@ -192,7 +199,7 @@ class _AppShellState extends State<AppShell> {
             const SizedBox(height: 5),
             Text(_subtitle(), style: const TextStyle(color: Color(0xFF70808A), fontSize: 13, height: 1.5)),
           ])),
-          if (currentUser.role == UserRole.declarant && _section != 'Auditoría')
+          if (currentUser.role == UserRole.declarant && _section != 'Auditoría' && _section != 'Mi cuenta' && _section != 'Aulas')
             FilledButton.icon(
               onPressed: controller.periodActive ? _createDeclaration : null,
               icon: const Icon(Icons.add, size: 18),
@@ -202,12 +209,36 @@ class _AppShellState extends State<AppShell> {
         const SizedBox(height: 22),
         if (_section == 'Resumen') _summaryCards(),
         if (_section == 'Auditoría') _auditSummary(),
-        if (_section == 'Administración') ...[
-          _periodAdministrationPanel(),
-          const SizedBox(height: 14),
-          UserManagementPanel(repository: controller.repository, isDemo: controller.isDemo, currentUid: currentUser.uid),
-        ],
-        if (_section != 'Auditoría' && _section != 'Administración') ...[
+        if (_section == 'Mi cuenta')
+          MyAccountPage(user: currentUser, isDemo: controller.isDemo),
+        if (_section == 'Aulas')
+          ClassroomsPage(repository: controller.repository, currentUser: currentUser),
+        if (_section == 'Administración')
+          LayoutBuilder(builder: (context, constraints) {
+            final usersPanel = UserManagementPanel(
+              repository: controller.repository,
+              isDemo: controller.isDemo,
+              currentUid: currentUser.uid,
+            );
+            if (constraints.maxWidth >= 1000) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 5, child: _periodAdministrationPanel()),
+                  const SizedBox(width: 14),
+                  Expanded(flex: 7, child: usersPanel),
+                ],
+              );
+            }
+            return Column(
+              children: [
+                _periodAdministrationPanel(),
+                const SizedBox(height: 14),
+                usersPanel,
+              ],
+            );
+          }),
+        if (_section != 'Auditoría' && _section != 'Administración' && _section != 'Mi cuenta' && _section != 'Aulas') ...[
           const SizedBox(height: 12),
           Row(children: [
             Expanded(
@@ -319,7 +350,7 @@ class _AppShellState extends State<AppShell> {
             value: _periodEnabled,
             onChanged: (value) => setState(() => _periodEnabled = value),
             title: const Text('Período abierto para nuevas declaraciones', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-            subtitle: const Text('Cuando se cierra, la persona declarante no puede crear borradores nuevos.', style: TextStyle(fontSize: 11)),
+            subtitle: const Text('Cuando se cierra, los profesores no pueden crear borradores nuevos.', style: TextStyle(fontSize: 11)),
           ),
           const SizedBox(height: 16),
           Align(
@@ -386,9 +417,9 @@ class _AppShellState extends State<AppShell> {
       await controller.repository.addUnit(_unitController.text);
       _unitController.clear();
       if (mounted) setState(() {});
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unidad agregada al catálogo.')));
+      if (mounted) _showMessage('Unidad agregada al catálogo.');
     } catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_cleanError(error))));
+      if (mounted) _showMessage(_cleanError(error), isError: true);
     }
   }
 
@@ -396,9 +427,9 @@ class _AppShellState extends State<AppShell> {
     try {
       await controller.updateActivePeriod(_periodController.text, _periodEnabled);
       if (mounted) setState(() {});
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Configuración del período guardada.')));
+      if (mounted) _showMessage('Configuración del período guardada.');
     } catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_cleanError(error))));
+      if (mounted) _showMessage(_cleanError(error), isError: true);
     }
   }
 
@@ -518,6 +549,8 @@ class _AppShellState extends State<AppShell> {
         'Recepción RR. HH.' => 'Registre la recepción administrativa y cierre los trámites aprobados.',
         'Administración' => 'Configure el período y gestione los perfiles habilitados en el sistema.',
         'Auditoría' => 'Historial cronológico de las acciones registradas en los trámites visibles.',
+        'Mi cuenta' => 'Consulte sus datos y cambie su contraseña de acceso.',
+        'Aulas' => currentUser.role == UserRole.admin ? 'Registre aulas, configure horarios semanales y revise solicitudes de uso.' : 'Consulte las aulas de su sede y solicite horarios semanales de uso.',
         _ => '',
       };
 
@@ -526,10 +559,10 @@ class _AppShellState extends State<AppShell> {
     if (draft == null || !mounted) return;
     try {
       await controller.createDeclaration(draft);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Borrador guardado correctamente.')));
+      if (mounted) _showMessage('Declaración creada.');
       setState(() => _section = 'Declaraciones');
     } catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_cleanError(error))));
+      if (mounted) _showMessage(_cleanError(error), isError: true);
     }
   }
 
@@ -539,6 +572,10 @@ class _AppShellState extends State<AppShell> {
       barrierDismissible: false,
       builder: (_) => DeclarationDetailDialog(controller: controller, declaration: declaration),
     );
+  }
+
+  void _showMessage(String message, {bool isError = false}) {
+    AppMessage.show(context, message, isError: isError);
   }
 
   String _cleanError(Object error) => error.toString().replaceFirst('Exception: ', '');

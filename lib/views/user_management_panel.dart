@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../models/app_user.dart';
 import '../services/declaration_repository.dart';
+import '../widgets/app_message.dart';
 
-/// Permite al administrador ajustar roles y asignaciones de perfiles existentes.
+/// Permite al administrador gestionar perfiles, roles y sedes de las cuentas.
 class UserManagementPanel extends StatefulWidget {
   const UserManagementPanel({
     super.key,
@@ -21,13 +21,26 @@ class UserManagementPanel extends StatefulWidget {
 }
 
 class _UserManagementPanelState extends State<UserManagementPanel> {
+  static const List<Map<String, String>> _campuses = [
+    {'id': 'sur', 'name': 'Sede del Sur'},
+    {'id': 'pacifico', 'name': 'Sede del Pacífico'},
+  ];
+
   late Future<List<Map<String, dynamic>>> _profilesFuture;
+  final TextEditingController _searchController = TextEditingController();
+  String _searchTerm = '';
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
     _profilesFuture = widget.repository.listUserProfiles();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   @override
@@ -38,152 +51,892 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: const Color(0xFFE1E7EB)),
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Row(children: [
-            Icon(Icons.manage_accounts_outlined, color: Color(0xFF176B68), size: 22),
-            SizedBox(width: 10),
-            Text('Perfiles y roles', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF1D4052))),
-          ]),
-          const SizedBox(height: 8),
-          const Text(
-            'Asigne el rol, unidad y superior de revisión a las cuentas que ya existen en Firebase Authentication.',
-            style: TextStyle(fontSize: 12, color: Color(0xFF6F808B), height: 1.5),
-          ),
-          const SizedBox(height: 16),
-          if (widget.isDemo)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(13),
-              decoration: BoxDecoration(color: const Color(0xFFF0F7F6), borderRadius: BorderRadius.circular(10)),
-              child: const Text(
-                'En modo demostración los perfiles son simulados. Para probar cada rol, cierre sesión y selecciónelo en la pantalla de ingreso. La asignación permanente de roles está disponible al enlazar Firebase.',
-                style: TextStyle(fontSize: 12, height: 1.5, color: Color(0xFF27645F)),
-              ),
-            )
-          else
-            FutureBuilder<List<Map<String, dynamic>>>(
-              future: _profilesFuture,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()));
-                }
-                if (snapshot.hasError) {
-                  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('No se pudieron consultar los perfiles: ${snapshot.error}', style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
-                    Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _reload, icon: const Icon(Icons.refresh), label: const Text('Reintentar'))),
-                  ]);
-                }
-                final profiles = snapshot.data ?? [];
-                if (profiles.isEmpty) return const Text('No hay perfiles en users/. Cree primero las cuentas en Firebase Authentication y sus documentos de perfil.');
-                return Column(children: [
-                  Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _reload, icon: const Icon(Icons.refresh), label: const Text('Actualizar lista'))),
-                  ...profiles.map(_profileCard),
-                ]);
-              },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.manage_accounts_outlined,
+                    color: Color(0xFF176B68), size: 22),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Gestión de usuarios',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF1D4052),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          if (_saving) ...[
-            const SizedBox(height: 10),
-            const LinearProgressIndicator(minHeight: 2),
+            const SizedBox(height: 8),
+            const Text(
+              'Administre roles, sede asignada y acceso a DeclaraHorario.',
+              style: TextStyle(
+                  fontSize: 12, color: Color(0xFF6F808B), height: 1.5),
+            ),
+            const SizedBox(height: 16),
+            if (widget.isDemo)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0F7F6),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Text(
+                  'La gestión de perfiles está disponible con Firebase. En modo demostración, los usuarios son simulados.',
+                  style: TextStyle(
+                      fontSize: 12, height: 1.5, color: Color(0xFF27645F)),
+                ),
+              )
+            else ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      onChanged: (value) =>
+                          setState(() => _searchTerm = value.trim().toLowerCase()),
+                      decoration: InputDecoration(
+                        hintText: 'Buscar por nombre, correo, rol o sede',
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: _searchTerm.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Limpiar búsqueda',
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() => _searchTerm = '');
+                                },
+                                icon: const Icon(Icons.close),
+                              ),
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: 'Actualizar lista',
+                    onPressed: _saving ? null : _reload,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                  const SizedBox(width: 4),
+                  FilledButton.icon(
+                    onPressed: _saving ? null : _createProfile,
+                    icon: const Icon(Icons.person_add_alt_1, size: 18),
+                    label: const Text('Nuevo perfil'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Cree la cuenta de acceso y configure sus permisos desde esta pantalla.',
+                style: TextStyle(fontSize: 11, color: Color(0xFF71818B)),
+              ),
+              const SizedBox(height: 14),
+              FutureBuilder<List<Map<String, dynamic>>>(
+                future: _profilesFuture,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Center(child: CircularProgressIndicator()),
+                    );
+                  }
+                  if (snapshot.hasError) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'No se pudieron consultar los perfiles. Revise los permisos de Firestore.',
+                          style: const TextStyle(
+                              color: Colors.redAccent, fontSize: 12),
+                        ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: _reload,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Reintentar'),
+                          ),
+                        ),
+                      ],
+                    );
+                  }
+                  final profiles = snapshot.data ?? [];
+                  final filtered = profiles.where(_matchesSearch).toList();
+                  if (profiles.isEmpty) {
+                    return const Text(
+                      'Todavía no hay perfiles. Registre uno para una cuenta existente en Firebase Authentication.',
+                    );
+                  }
+                  if (filtered.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 18),
+                      child: Text('No hay usuarios que coincidan con la búsqueda.'),
+                    );
+                  }
+                  return Column(children: filtered.map(_profileCard).toList());
+                },
+              ),
+              if (_saving) ...[
+                const SizedBox(height: 10),
+                const LinearProgressIndicator(minHeight: 2),
+              ],
+            ],
           ],
-        ]),
+        ),
       );
 
+  bool _matchesSearch(Map<String, dynamic> profile) {
+    if (_searchTerm.isEmpty) return true;
+    final searchText = [
+      profile['name'],
+      profile['email'],
+      profile['role'],
+      profile['campusName'],
+      profile['campusId'],
+      profile['unit'],
+    ].map((value) => (value ?? '').toString().toLowerCase()).join(' ');
+    return searchText.contains(_searchTerm);
+  }
+
   Widget _profileCard(Map<String, dynamic> profile) {
-    final name = (profile['name'] ?? profile['displayName'] ?? 'Usuario sin nombre').toString();
+    final name =
+        (profile['name'] ?? profile['displayName'] ?? 'Usuario sin nombre')
+            .toString();
     final email = (profile['email'] ?? '').toString();
     final role = (profile['role'] ?? 'declarant').toString();
-    final unit = (profile['unit'] ?? '').toString();
+    final campus = role == 'admin' || role == 'administrator'
+        ? 'Todas las sedes'
+        : _campusName(
+            (profile['campusId'] ?? '').toString(),
+            (profile['campusName'] ?? '').toString(),
+          );
+    final active = profile['active'] == true;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 9),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(color: const Color(0xFFF9FBFC), borderRadius: BorderRadius.circular(11), border: Border.all(color: const Color(0xFFE3E9ED))),
-      child: Row(children: [
-        const CircleAvatar(backgroundColor: Color(0xFFE5F2F0), child: Icon(Icons.person_outline, color: Color(0xFF176B68))),
-        const SizedBox(width: 10),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF244758))),
-          const SizedBox(height: 3),
-          Text(email.isEmpty ? 'Sin correo en el perfil' : email, style: const TextStyle(fontSize: 11, color: Color(0xFF71818B))),
-          const SizedBox(height: 3),
-          Text('${_roleLabel(role)} · ${unit.isEmpty ? 'Unidad sin asignar' : unit}', style: const TextStyle(fontSize: 10.5, color: Color(0xFF176B68))),
-        ])),
-        const SizedBox(width: 8),
-        OutlinedButton.icon(
-          onPressed: _saving ? null : () => _editProfile(profile),
-          icon: const Icon(Icons.edit_outlined, size: 16),
-          label: const Text('Editar'),
-        ),
-      ]),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF9FBFC),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: const Color(0xFFE3E9ED)),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            backgroundColor:
+                active ? const Color(0xFFE5F2F0) : const Color(0xFFF7E7E7),
+            child: Icon(
+              active ? Icons.person_outline : Icons.person_off_outlined,
+              color: active ? const Color(0xFF176B68) : Colors.redAccent,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name,
+                    style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF244758))),
+                const SizedBox(height: 3),
+                Text(email.isEmpty ? 'Sin correo en el perfil' : email,
+                    style: const TextStyle(
+                        fontSize: 11, color: Color(0xFF71818B))),
+                const SizedBox(height: 4),
+                Text('$campus · ${_roleLabel(role)}',
+                    style: const TextStyle(
+                        fontSize: 10.5, color: Color(0xFF176B68))),
+                const SizedBox(height: 4),
+                Text(active ? 'Acceso activo' : 'Acceso desactivado',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: active ? const Color(0xFF267448) : Colors.redAccent,
+                    )),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: _saving ? null : () => _editProfile(profile),
+            icon: const Icon(Icons.edit_outlined, size: 16),
+            label: const Text('Editar'),
+          ),
+        ],
+      ),
     );
+  }
+
+  List<Map<String, dynamic>> _supervisorsForCampus(
+    List<Map<String, dynamic>> profiles,
+    String campusId,
+  ) {
+    final supervisors = profiles.where((profile) {
+      return (profile['role'] ?? '').toString().toLowerCase() == 'supervisor' &&
+          profile['active'] == true &&
+          (profile['campusId'] ?? '').toString() == campusId &&
+          campusId.isNotEmpty;
+    }).toList();
+    supervisors.sort((a, b) =>
+        (a['name'] ?? a['email'] ?? '').toString().compareTo(
+            (b['name'] ?? b['email'] ?? '').toString()));
+    return supervisors;
+  }
+
+  bool _hasSupervisor(List<Map<String, dynamic>> profiles, String campusId, String supervisorUid) {
+    return supervisorUid.isNotEmpty && _supervisorsForCampus(profiles, campusId).any(
+      (profile) => (profile['uid'] ?? '').toString() == supervisorUid,
+    );
+  }
+
+  Widget _supervisorDropdown({
+    required List<Map<String, dynamic>> profiles,
+    required String campusId,
+    required String selectedUid,
+    required ValueChanged<String?> onChanged,
+  }) {
+    final supervisors = _supervisorsForCampus(profiles, campusId);
+    if (supervisors.isEmpty) {
+      return const Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          'No hay superiores activos en esta sede. Registre primero una cuenta con el rol Superior jerárquico.',
+          style: TextStyle(fontSize: 11.5, color: Color(0xFF8B6A29), height: 1.4),
+        ),
+      );
+    }
+    final selected = supervisors.any(
+      (profile) => (profile['uid'] ?? '').toString() == selectedUid,
+    ) ? selectedUid : null;
+    return DropdownButtonFormField<String>(
+      value: selected,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Superior jerárquico asignado',
+        border: OutlineInputBorder(),
+      ),
+      hint: const Text('Seleccione un superior de esta sede'),
+      items: supervisors.map((profile) {
+        final profileUid = (profile['uid'] ?? '').toString();
+        final profileName = (profile['name'] ?? profile['email'] ?? 'Superior sin nombre').toString();
+        return DropdownMenuItem<String>(
+          value: profileUid,
+          child: Text(profileName, overflow: TextOverflow.ellipsis),
+        );
+      }).toList(),
+      onChanged: onChanged,
+    );
+  }
+
+  String _unitKey(String value) => value.trim().toLowerCase()
+      .replaceAll('á', 'a').replaceAll('é', 'e').replaceAll('í', 'i')
+      .replaceAll('ó', 'o').replaceAll('ú', 'u').replaceAll('ü', 'u')
+      .replaceAll(RegExp(r'\s+'), ' ');
+
+  List<String> _unitsForRole(
+    List<String> availableUnits,
+    String role, [
+    String selectedUnit = '',
+  ]) {
+    final options = <String>[];
+    void addIfMissing(String value) {
+      final clean = value.trim();
+      if (clean.isEmpty) return;
+      if (!options.any((item) => _unitKey(item) == _unitKey(clean))) {
+        options.add(clean);
+      }
+    }
+
+    for (final unit in availableUnits) {
+      addIfMissing(unit);
+    }
+    if (role == 'hr') addIfMissing('Recursos Humanos');
+    if (selectedUnit.trim().isNotEmpty && selectedUnit.trim() != 'Administración general') {
+      addIfMissing(selectedUnit);
+    }
+    options.sort();
+    return options;
+  }
+
+  String _canonicalUnit(List<String> availableUnits, String value) {
+    for (final unit in availableUnits) {
+      if (_unitKey(unit) == _unitKey(value)) return unit;
+    }
+    return value.trim();
+  }
+
+  Widget _unitDropdown({
+    required List<String> units,
+    required String selectedUnit,
+    required ValueChanged<String?> onChanged,
+  }) {
+    if (units.isEmpty) {
+      return const Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          'No hay unidades registradas. Agréguelas en el catálogo del panel de Administración.',
+          style: TextStyle(fontSize: 11.5, color: Color(0xFF8B6A29), height: 1.4),
+        ),
+      );
+    }
+    final current = units.contains(selectedUnit) ? selectedUnit : null;
+    return DropdownButtonFormField<String>(
+      value: current,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Unidad académica o administrativa',
+        border: OutlineInputBorder(),
+      ),
+      hint: const Text('Seleccione una unidad'),
+      items: units.map((unit) => DropdownMenuItem<String>(
+        value: unit,
+        child: Text(unit, overflow: TextOverflow.ellipsis),
+      )).toList(),
+      onChanged: onChanged,
+    );
+  }
+
+  Future<void> _createProfile() async {
+    List<Map<String, dynamic>> existingProfiles;
+    List<String> availableUnits;
+    try {
+      existingProfiles = await widget.repository.listUserProfiles();
+      availableUnits = await widget.repository.listUnits();
+    } catch (error) {
+      _showMessage(error.toString().replaceFirst('Exception: ', ''), isError: true);
+      return;
+    }
+
+    final nameController = TextEditingController();
+    final emailController = TextEditingController();
+    final passwordController = TextEditingController();
+    String selectedSupervisorUid = '';
+    String selectedRole = 'declarant';
+    String selectedCampusId = _campuses.first['id']!;
+    String selectedUnit = _unitsForRole(availableUnits, selectedRole).isEmpty
+        ? ''
+        : _unitsForRole(availableUnits, selectedRole).first;
+
+    final result = await _showDialogAndWait<Map<String, dynamic>>(
+      (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Crear cuenta de usuario'),
+          content: SizedBox(
+            width: 470,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'La cuenta de acceso y el perfil se crearán juntos.',
+                      style: TextStyle(fontSize: 12, height: 1.4),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: nameController,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Nombre completo',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: emailController,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Correo electrónico',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: passwordController,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Contraseña inicial',
+                      helperText: 'Mínimo 8 caracteres. Entréguela al usuario de forma segura.',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: selectedRole,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Rol',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: _roleOptions.map((role) => DropdownMenuItem<String>(
+                      value: role['id'],
+                      child: Text(role['name']!),
+                    )).toList(),
+                    onChanged: (value) => setDialogState(() {
+                      selectedRole = value ?? selectedRole;
+                      final options = _unitsForRole(availableUnits, selectedRole);
+                      selectedUnit = selectedRole == 'admin'
+                          ? 'Administración general'
+                          : options.contains(selectedUnit)
+                              ? selectedUnit
+                              : options.isEmpty ? '' : options.first;
+                      if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedSupervisorUid)) {
+                        selectedSupervisorUid = '';
+                      }
+                    }),
+                  ),
+                  if (selectedRole != 'admin') ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: selectedCampusId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Sede asignada',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: _campuses.map((campus) => DropdownMenuItem<String>(
+                        value: campus['id'],
+                        child: Text(campus['name']!),
+                      )).toList(),
+                      onChanged: (value) => setDialogState(() {
+                        selectedCampusId = value ?? selectedCampusId;
+                        if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedSupervisorUid)) {
+                          selectedSupervisorUid = '';
+                        }
+                      }),
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 12),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('El administrador general no tiene una sede asignada.'),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  if (selectedRole == 'admin')
+                    const InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: 'Unidad',
+                        border: OutlineInputBorder(),
+                      ),
+                      child: Text('Administración general'),
+                    )
+                  else
+                    _unitDropdown(
+                      units: _unitsForRole(availableUnits, selectedRole),
+                      selectedUnit: selectedUnit,
+                      onChanged: (value) => setDialogState(() => selectedUnit = value ?? ''),
+                    ),
+                  if (selectedRole == 'declarant') ...[
+                    const SizedBox(height: 12),
+                    _supervisorDropdown(
+                      profiles: existingProfiles,
+                      campusId: selectedCampusId,
+                      selectedUid: selectedSupervisorUid,
+                      onChanged: (value) => setDialogState(
+                        () => selectedSupervisorUid = value ?? '',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton.icon(
+              onPressed: () {
+                final campus = _campuses.firstWhere((item) => item['id'] == selectedCampusId);
+                Navigator.of(dialogContext).pop({
+                  'name': nameController.text.trim(),
+                  'email': emailController.text.trim().toLowerCase(),
+                  'password': passwordController.text,
+                  'role': selectedRole,
+                  'unit': selectedRole == 'admin' ? 'Administración general' : selectedUnit,
+                  'supervisorUid': selectedRole == 'declarant' ? selectedSupervisorUid : '',
+                  'campusId': selectedRole == 'admin' ? '' : selectedCampusId,
+                  'campusName': selectedRole == 'admin' ? '' : campus['name']!,
+                });
+              },
+              icon: const Icon(Icons.person_add_alt_1, size: 17),
+              label: const Text('Crear cuenta'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    nameController.dispose();
+    emailController.dispose();
+    passwordController.dispose();
+    if (result == null || !mounted) return;
+
+    final name = (result['name'] ?? '').toString();
+    final email = (result['email'] ?? '').toString();
+    final password = (result['password'] ?? '').toString();
+    final role = (result['role'] ?? '').toString();
+    final unit = (result['unit'] ?? '').toString();
+    final campusId = (result['campusId'] ?? '').toString();
+    final supervisorUid = (result['supervisorUid'] ?? '').toString();
+
+    if (name.isEmpty) {
+      _showMessage('Digite el nombre completo.', isError: true);
+      return;
+    }
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      _showMessage('Digite un correo electrónico válido.', isError: true);
+      return;
+    }
+    if (password.length < 8) {
+      _showMessage('La contraseña inicial debe tener al menos 8 caracteres.', isError: true);
+      return;
+    }
+    if (role != 'admin' && unit.isEmpty) {
+      _showMessage('Seleccione una unidad. Si no aparece, agréguela en el catálogo de Administración.', isError: true);
+      return;
+    }
+    if (role == 'declarant' && !_hasSupervisor(existingProfiles, campusId, supervisorUid)) {
+      _showMessage('Seleccione un superior jerárquico activo de la misma sede.', isError: true);
+      return;
+    }
+
+    await _saveProfile(() async {
+      await widget.repository.createUserAccount(
+        name: name,
+        email: email,
+        password: password,
+        role: role,
+        unit: unit,
+        supervisorUid: supervisorUid,
+        campusId: campusId,
+        campusName: (result['campusName'] ?? '').toString(),
+      );
+    }, 'Cuenta creada y perfil registrado.');
   }
 
   Future<void> _editProfile(Map<String, dynamic> profile) async {
     final uid = (profile['uid'] ?? '').toString();
     if (uid.isEmpty) return;
-    String selectedRole = (profile['role'] ?? 'declarant').toString();
-    if (!UserRole.values.any((role) => role.name == selectedRole)) selectedRole = 'declarant';
-    final unitController = TextEditingController(text: (profile['unit'] ?? '').toString());
-    final supervisorController = TextEditingController(text: (profile['supervisorUid'] ?? '').toString());
-    final isCurrentUser = uid == widget.currentUid;
-    final result = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
-        title: const Text('Editar perfil'),
-        content: SizedBox(width: 470, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('UID: $uid', style: const TextStyle(fontSize: 10.5, color: Color(0xFF71818B))),
-          const SizedBox(height: 14),
-          DropdownButtonFormField<String>(
-            value: selectedRole,
-            decoration: const InputDecoration(labelText: 'Rol', border: OutlineInputBorder()),
-            items: UserRole.values.map((role) => DropdownMenuItem<String>(value: switch (role) { UserRole.declarant => 'declarant', UserRole.supervisor => 'supervisor', UserRole.hr => 'hr', UserRole.admin => 'admin' }, child: Text(role.label))).toList(),
-            onChanged: isCurrentUser ? null : (value) => setDialogState(() => selectedRole = value ?? selectedRole),
-          ),
-          if (isCurrentUser) const Padding(padding: EdgeInsets.only(top: 5), child: Align(alignment: Alignment.centerLeft, child: Text('Por seguridad, no se puede cambiar el rol de la sesión actual.', style: TextStyle(fontSize: 10.5, color: Color(0xFF8B6A29)))),),
-          const SizedBox(height: 12),
-          TextField(controller: unitController, decoration: const InputDecoration(labelText: 'Unidad académica o administrativa', border: OutlineInputBorder())),
-          const SizedBox(height: 12),
-          TextField(controller: supervisorController, decoration: const InputDecoration(labelText: 'UID del superior asignado', hintText: 'Obligatorio para una persona declarante', border: OutlineInputBorder())),
-        ]))),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.of(dialogContext).pop({
-            'role': selectedRole,
-            'unit': unitController.text.trim(),
-            'supervisorUid': supervisorController.text.trim(),
-          }), child: const Text('Guardar perfil')),
-        ],
-      )),
-    );
-    unitController.dispose();
-    supervisorController.dispose();
-    if (result == null || !mounted) return;
-    if (result['role'] == 'declarant' && (result['supervisorUid'] ?? '').isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Asigne un UID de superior a la persona declarante.')));
+    List<Map<String, dynamic>> existingProfiles;
+    List<String> availableUnits;
+    try {
+      existingProfiles = await widget.repository.listUserProfiles();
+      availableUnits = await widget.repository.listUnits();
+    } catch (error) {
+      _showMessage(error.toString().replaceFirst('Exception: ', ''), isError: true);
       return;
     }
-    setState(() => _saving = true);
-    try {
+    final storedRole = (profile['role'] ?? 'declarant').toString().toLowerCase();
+    String selectedRole = switch (storedRole) {
+      'declarante' => 'declarant',
+      'rrhh' => 'hr',
+      'administrator' => 'admin',
+      _ => storedRole,
+    };
+    if (!_roleOptions.any((role) => role['id'] == selectedRole)) {
+      selectedRole = 'declarant';
+    }
+    String selectedCampusId = (profile['campusId'] ?? 'sur').toString();
+    if (!_campuses.any((campus) => campus['id'] == selectedCampusId)) {
+      selectedCampusId = 'sur';
+    }
+    bool selectedActive = profile['active'] == true;
+    final nameController = TextEditingController(
+        text: (profile['name'] ?? '').toString());
+    final emailController = TextEditingController(
+        text: (profile['email'] ?? '').toString());
+    String selectedUnit = selectedRole == 'admin'
+        ? 'Administración general'
+        : _canonicalUnit(availableUnits, (profile['unit'] ?? '').toString());
+    String selectedSupervisorUid = (profile['supervisorUid'] ?? '').toString();
+    final isCurrentUser = uid == widget.currentUid;
+
+    final result = await _showDialogAndWait<Map<String, dynamic>>(
+      (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Editar perfil'),
+          content: SizedBox(
+            width: 470,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('UID: $uid',
+                      style: const TextStyle(
+                          fontSize: 10.5, color: Color(0xFF71818B))),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: nameController,
+                    decoration: const InputDecoration(
+                      labelText: 'Nombre completo',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: emailController,
+                    readOnly: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Correo electrónico',
+                      helperText: 'El correo de acceso se administra desde Firebase Authentication.',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: selectedRole,
+                    decoration: const InputDecoration(
+                      labelText: 'Rol',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: _roleOptions
+                        .map((role) => DropdownMenuItem<String>(
+                              value: role['id'],
+                              child: Text(role['name']!),
+                            ))
+                        .toList(),
+                    onChanged: isCurrentUser
+                        ? null
+                        : (value) => setDialogState(() {
+                            selectedRole = value ?? selectedRole;
+                            final options = _unitsForRole(
+                              availableUnits,
+                              selectedRole,
+                              selectedUnit,
+                            );
+                            selectedUnit = selectedRole == 'admin'
+                                ? 'Administración general'
+                                : options.contains(selectedUnit)
+                                    ? selectedUnit
+                                    : options.isEmpty ? '' : options.first;
+                            if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedSupervisorUid)) {
+                              selectedSupervisorUid = '';
+                            }
+                          }),
+                  ),
+                  if (isCurrentUser)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 5),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'No puede cambiar su propio rol desde esta pantalla.',
+                          style: TextStyle(
+                              fontSize: 10.5, color: Color(0xFF8B6A29)),
+                        ),
+                      ),
+                    ),
+                  if (selectedRole != 'admin') ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: selectedCampusId,
+                      decoration: const InputDecoration(
+                        labelText: 'Sede asignada',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: _campuses
+                          .map((campus) => DropdownMenuItem<String>(
+                                value: campus['id'],
+                                child: Text(campus['name']!),
+                              ))
+                          .toList(),
+                      onChanged: (value) => setDialogState(() {
+                        selectedCampusId = value ?? selectedCampusId;
+                        if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedSupervisorUid)) {
+                          selectedSupervisorUid = '';
+                        }
+                      }),
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 12),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('El administrador general no tiene una sede asignada.'),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  if (selectedRole == 'admin')
+                    const InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: 'Unidad',
+                        border: OutlineInputBorder(),
+                      ),
+                      child: Text('Administración general'),
+                    )
+                  else
+                    _unitDropdown(
+                      units: _unitsForRole(availableUnits, selectedRole, selectedUnit),
+                      selectedUnit: selectedUnit,
+                      onChanged: (value) => setDialogState(() => selectedUnit = value ?? ''),
+                    ),
+
+                  if (selectedRole == 'declarant') ...[
+                    const SizedBox(height: 12),
+                    _supervisorDropdown(
+                      profiles: existingProfiles,
+                      campusId: selectedCampusId,
+                      selectedUid: selectedSupervisorUid,
+                      onChanged: (value) => setDialogState(
+                        () => selectedSupervisorUid = value ?? '',
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Acceso activo'),
+                    subtitle: Text(isCurrentUser
+                        ? 'No puede desactivar su propia cuenta.'
+                        : 'Desactive el acceso sin borrar su historial.'),
+                    value: selectedActive,
+                    onChanged: isCurrentUser
+                        ? null
+                        : (value) => setDialogState(
+                            () => selectedActive = value),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final campus = _campuses.firstWhere(
+                    (item) => item['id'] == selectedCampusId);
+                Navigator.of(dialogContext).pop({
+                  'name': nameController.text.trim(),
+                  'role': selectedRole,
+                  'unit': selectedRole == 'admin' ? 'Administración general' : selectedUnit,
+                  'supervisorUid': selectedRole == 'declarant' ? selectedSupervisorUid : '',
+                  'campusId': selectedRole == 'admin' ? '' : selectedCampusId,
+                  'campusName': selectedRole == 'admin' ? '' : campus['name']!,
+                  'active': selectedActive,
+                });
+              },
+              child: const Text('Guardar cambios'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    nameController.dispose();
+    emailController.dispose();
+    if (result == null || !mounted) return;
+    if ((result['name'] as String).isEmpty) {
+      _showMessage('Digite el nombre completo.', isError: true);
+      return;
+    }
+    if (result['role'] != 'admin' && (result['unit'] as String).trim().isEmpty) {
+      _showMessage('Seleccione una unidad del catálogo.', isError: true);
+      return;
+    }
+    if (result['role'] == 'declarant' &&
+        !_hasSupervisor(
+          existingProfiles,
+          result['campusId'] as String,
+          result['supervisorUid'] as String,
+        )) {
+      _showMessage('Seleccione un superior jerárquico activo de la misma sede.', isError: true);
+      return;
+    }
+    if (isCurrentUser && result['active'] != (profile['active'] == true)) {
+      _showMessage('No puede desactivar su propia cuenta.', isError: true);
+      return;
+    }
+
+    await _saveProfile(() async {
       await widget.repository.updateUserProfile(
         uid: uid,
-        role: result['role']!,
-        unit: result['unit']!,
-        supervisorUid: result['supervisorUid']!,
+        name: result['name'] as String,
+        role: result['role'] as String,
+        unit: result['unit'] as String,
+        supervisorUid: result['supervisorUid'] as String,
+        campusId: result['campusId'] as String,
+        campusName: result['campusName'] as String,
+        active: result['active'] as bool,
       );
+    }, 'Datos actualizados.');
+  }
+
+  /// Espera a que el diálogo termine de cerrarse antes de liberar sus controladores.
+  Future<T?> _showDialogAndWait<T>(WidgetBuilder builder) async {
+    ModalRoute<dynamic>? dialogRoute;
+    final result = await showDialog<T>(
+      context: context,
+      builder: (dialogContext) {
+        dialogRoute ??= ModalRoute.of(dialogContext);
+        return builder(dialogContext);
+      },
+    );
+    if (dialogRoute != null) await dialogRoute!.completed;
+    return result;
+  }
+
+  Future<void> _saveProfile(Future<void> Function() save, String success) async {
+    setState(() => _saving = true);
+    try {
+      await save();
+      if (!mounted) return;
       _reload();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Perfil actualizado. Los cambios de acceso aplican al iniciar sesión de nuevo.')));
+      if (mounted) _showMessage(success);
     } catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))));
+      if (mounted) _showMessage(
+          error.toString().replaceFirst('Exception: ', ''), isError: true);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
-  void _reload() => setState(() => _profilesFuture = widget.repository.listUserProfiles());
+  void _reload() {
+    if (!mounted) return;
+    setState(() {
+      _profilesFuture = widget.repository.listUserProfiles();
+      });
+  }
+
+  void _showMessage(String message, {bool isError = false}) {
+    AppMessage.show(context, message, isError: isError);
+  }
+
+  String _campusName(String id, String name) {
+    if (name.trim().isNotEmpty) return name.trim();
+    for (final campus in _campuses) {
+      if (campus['id'] == id) return campus['name']!;
+    }
+    return 'Sede sin asignar';
+  }
 
   String _roleLabel(String value) => switch (value) {
         'supervisor' => 'Superior jerárquico',
-        'hr' => 'Administración / RR. HH.',
-        'admin' => 'Administrador',
-        _ => 'Persona declarante',
+        'hr' => 'Recursos Humanos',
+        'admin' || 'administrator' => 'Administrador general',
+        'declarant' || 'declarante' => 'Profesor',
+        _ => 'Rol desconocido',
       };
+
+  static const List<Map<String, String>> _roleOptions = [
+    {'id': 'declarant', 'name': 'Profesor'},
+    {'id': 'supervisor', 'name': 'Superior jerárquico'},
+    {'id': 'hr', 'name': 'Recursos Humanos'},
+    {'id': 'admin', 'name': 'Administrador general'},
+  ];
 }

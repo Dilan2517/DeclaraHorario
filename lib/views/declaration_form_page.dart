@@ -4,6 +4,7 @@ import '../models/app_user.dart';
 import '../models/declaration.dart';
 import '../services/validation_service.dart';
 import '../services/declaration_repository.dart';
+import '../widgets/app_message.dart';
 
 /// Formulario para crear una declaración o preparar su nueva versión.
 class DeclarationFormPage extends StatefulWidget {
@@ -27,17 +28,22 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
   late final TextEditingController _observationsController;
   late final List<_AppointmentDraft> _appointments;
   late final Future<List<String>>? _unitsFuture;
+  late final Future<List<Map<String, dynamic>>>? _classroomsFuture;
 
   @override
   void initState() {
     super.initState();
     _unitsFuture = widget.repository?.listUnits();
+    _classroomsFuture = widget.repository?.listClassrooms(campusId: widget.initialUser?.campusId, activeOnly: true);
     final initial = widget.initialDeclaration;
     _nameController = TextEditingController(text: initial?.ownerName ?? widget.initialUser?.name ?? '');
     _idController = TextEditingController(text: initial?.identification ?? widget.initialUser?.identification ?? '');
     _phoneController = TextEditingController(text: initial?.phone ?? widget.initialUser?.phone ?? '');
     _emailController = TextEditingController(text: initial?.email ?? widget.initialUser?.email ?? '');
-    _unitController = TextEditingController(text: initial?.unit ?? widget.initialUser?.unit ?? '');
+    final savedUnit = initial?.unit ?? widget.initialUser?.unit ?? '';
+    _unitController = TextEditingController(
+      text: _isCampusName(savedUnit) ? '' : savedUnit,
+    );
     _observationsController =
         TextEditingController(text: initial?.observations ?? '');
     _appointments = initial == null || initial.appointments.isEmpty
@@ -80,7 +86,7 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
                 _intro(isVersion, isEditingDraft),
                 const SizedBox(height: 18),
                 _section(
-                  title: '1. Datos de la persona declarante',
+                  title: '1. Datos del profesor',
                   subtitle: 'Revise que la información de contacto esté correcta.',
                   child: Column(
                     children: [
@@ -106,6 +112,19 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
                           Expanded(child: email),
                         ]);
                       }),
+                      if ((widget.initialUser?.campusName ?? '').trim().isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: 'Sede asignada (no editable)',
+                            border: OutlineInputBorder(),
+                            prefixIcon: Icon(Icons.location_on_outlined),
+                            filled: true,
+                            fillColor: Color(0xFFF2F6F8),
+                          ),
+                          child: Text(widget.initialUser!.campusName),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       _unitField(),
                     ],
@@ -173,7 +192,20 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
     return FutureBuilder<List<String>>(
       future: _unitsFuture,
       builder: (context, snapshot) {
-        final units = <String>{...?snapshot.data, if (_unitController.text.trim().isNotEmpty) _unitController.text.trim()}.toList()..sort();
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const LinearProgressIndicator();
+        }
+        if (snapshot.hasError) {
+          return _field(_unitController, 'Unidad académica o administrativa', required: true);
+        }
+        final units = _uniqueUnitOptions([
+          ...(snapshot.data ?? const <String>[]),
+          if (_unitController.text.trim().isNotEmpty) _unitController.text.trim(),
+        ]);
+        // Las sedes se toman del perfil; no deben aparecer como unidades.
+        if (units.isEmpty) {
+          return _field(_unitController, 'Unidad académica o administrativa', required: true);
+        }
         final selected = units.contains(_unitController.text) ? _unitController.text : null;
         return DropdownButtonFormField<String>(
           value: selected,
@@ -181,11 +213,44 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
           decoration: const InputDecoration(labelText: 'Unidad académica o administrativa', border: OutlineInputBorder(), prefixIcon: Icon(Icons.account_balance_outlined)),
           hint: const Text('Seleccione una unidad'),
           items: units.map((unit) => DropdownMenuItem(value: unit, child: Text(unit))).toList(),
-          validator: (value) => value == null || value.trim().isEmpty ? 'Seleccione una unidad.' : null,
+          validator: (value) {
+            if (value == null || value.trim().isEmpty) return 'Seleccione una unidad.';
+            if (_isCampusName(value)) return 'La sede ya está asignada a su perfil; indique la unidad correspondiente.';
+            return null;
+          },
           onChanged: (value) { if (value != null) setState(() => _unitController.text = value); },
         );
       },
     );
+  }
+
+  /// Devuelve opciones sin sedes ni duplicados por tildes o mayúsculas.
+  List<String> _uniqueUnitOptions(Iterable<String> values) {
+    final unique = <String, String>{};
+    for (final raw in values) {
+      final value = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+      if (value.isEmpty || _isCampusName(value)) continue;
+      unique.putIfAbsent(_unitKey(value), () => value);
+    }
+    final result = unique.values.toList()..sort();
+    return result;
+  }
+
+  /// Normaliza nombres de unidad para detectar entradas equivalentes.
+  String _unitKey(String value) => value.trim().toLowerCase()
+      .replaceAll('á', 'a').replaceAll('é', 'e').replaceAll('í', 'i')
+      .replaceAll('ó', 'o').replaceAll('ú', 'u').replaceAll('ü', 'u')
+      .replaceAll(RegExp(r'\s+'), ' ');
+
+  /// Identifica nombres de sedes para evitar mezclarlos con unidades académicas.
+  bool _isCampusName(String value) {
+    final normalized = value.trim().toLowerCase()
+        .replaceAll('á', 'a')
+        .replaceAll('é', 'e')
+        .replaceAll('í', 'i')
+        .replaceAll('ó', 'o')
+        .replaceAll('ú', 'u');
+    return normalized == 'sede del sur' || normalized == 'sede del pacifico';
   }
 
   Widget _intro(bool isVersion, bool isEditingDraft) => Container(
@@ -254,9 +319,88 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
           if (label == 'Correo electrónico' && value != null && value.isNotEmpty && !value.contains('@')) {
             return 'Digite un correo válido.';
           }
+          if (label == 'Unidad académica o administrativa' && value != null && _isCampusName(value)) {
+            return 'La sede se asigna a su perfil; indique la unidad académica o administrativa.';
+          }
           return null;
         },
       );
+
+  /// Permite seleccionar un aula del catálogo para no escribir nombres manualmente.
+  /// Los nombramientos externos siguen permitiendo escribir la institución.
+  Widget _workplaceField(_AppointmentDraft draft) {
+    if (draft.isExternal || widget.repository == null) {
+      return _field(
+        draft.workplace,
+        draft.isExternal ? 'Nombre de la institución externa' : 'Aula o lugar de trabajo',
+        required: true,
+      );
+    }
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _classroomsFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const LinearProgressIndicator();
+        }
+        if (snapshot.hasError) {
+          return const InputDecorator(
+            decoration: InputDecoration(labelText: 'Aula', border: OutlineInputBorder()),
+            child: Text('No se pudieron cargar las aulas.'),
+          );
+        }
+        final rooms = snapshot.data ?? const <Map<String, dynamic>>[];
+        final currentName = draft.workplace.text.trim();
+        final byId = rooms.where((room) => (room['id'] ?? '').toString() == draft.classroomId).toList();
+        final byName = rooms.where((room) => (room['name'] ?? '').toString() == currentName).toList();
+        final matchedRoom = byId.isNotEmpty ? byId.first : (byName.isNotEmpty ? byName.first : null);
+        final selectedValue = matchedRoom != null
+            ? (matchedRoom['id'] ?? '').toString()
+            : (currentName.isNotEmpty ? '__legacy_classroom__' : null);
+        if (matchedRoom != null) {
+          // Asocia los borradores anteriores al aula correspondiente del catálogo.
+          draft.classroomId = (matchedRoom['id'] ?? '').toString();
+          draft.workplace.text = (matchedRoom['name'] ?? currentName).toString();
+        } else {
+          // No conserva la referencia a un aula inactiva que ya no está en el catálogo.
+          draft.classroomId = '';
+        }
+        final options = rooms.where((room) => (room['id'] ?? '').toString().isNotEmpty).toList();
+        return DropdownButtonFormField<String>(
+          value: selectedValue,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: 'Aula o lugar de trabajo',
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.meeting_room_outlined),
+          ),
+          hint: Text(options.isEmpty ? 'No hay aulas registradas' : 'Seleccione un aula'),
+          items: [
+            ...options.map((room) => DropdownMenuItem<String>(
+              value: (room['id'] ?? '').toString(),
+              child: Text((room['name'] ?? '').toString()),
+            )),
+            if (matchedRoom == null && currentName.isNotEmpty)
+              DropdownMenuItem<String>(value: '__legacy_classroom__', child: Text(currentName)),
+          ],
+          validator: (value) => value == null || value.trim().isEmpty ? 'Seleccione un aula del catálogo.' : null,
+          onChanged: (value) {
+            if (value == null) return;
+            setState(() {
+              if (value == '__legacy_classroom__') {
+                draft.classroomId = '';
+              } else {
+                final selectedRooms = rooms.where((room) => (room['id'] ?? '').toString() == value).toList();
+                if (selectedRooms.isNotEmpty) {
+                  draft.classroomId = value;
+                  draft.workplace.text = (selectedRooms.first['name'] ?? '').toString();
+                }
+              }
+            });
+          },
+        );
+      },
+    );
+  }
 
   Widget _appointmentCard(int index, _AppointmentDraft draft) => Container(
         padding: const EdgeInsets.all(20),
@@ -293,7 +437,11 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             value: draft.isExternal,
-            onChanged: (value) => setState(() => draft.isExternal = value ?? false),
+            onChanged: (value) => setState(() {
+              draft.isExternal = value ?? false;
+              draft.classroomId = '';
+              draft.workplace.clear();
+            }),
             title: const Text('Este horario corresponde a otra institución'),
             subtitle: const Text('Se tomará en cuenta para detectar conflictos entre trabajos.'),
             controlAffinity: ListTileControlAffinity.leading,
@@ -301,7 +449,7 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
           const SizedBox(height: 8),
           LayoutBuilder(builder: (context, constraints) {
             final wide = constraints.maxWidth > 600;
-            final workplace = _field(draft.workplace, draft.isExternal ? 'Nombre de la institución externa' : 'Lugar de trabajo', required: true);
+            final workplace = _workplaceField(draft);
             final position = _field(draft.position, 'Cargo o categoría', required: true);
             if (!wide) return Column(children: [workplace, const SizedBox(height: 12), position]);
             return Row(children: [Expanded(child: workplace), const SizedBox(width: 12), Expanded(child: position)]);
@@ -433,11 +581,11 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
     for (final draft in _appointments) {
       final expectedHours = double.tryParse(draft.expectedHours.text.replaceAll(',', '.'));
       if (expectedHours == null || expectedHours < 0) {
-        _showMessage('La jornada esperada debe ser un número válido.');
+        _showMessage('La jornada esperada debe ser un número válido.', isError: true);
         return;
       }
       if (draft.blocks.isEmpty) {
-        _showMessage('Cada nombramiento debe tener al menos un bloque horario.');
+        _showMessage('Cada nombramiento debe tener al menos un bloque horario.', isError: true);
         return;
       }
       appointments.add(Appointment(
@@ -447,6 +595,7 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
         validFrom: draft.validFrom.text,
         validTo: draft.validTo.text,
         isExternal: draft.isExternal,
+        classroomId: draft.isExternal ? '' : draft.classroomId,
         blocks: draft.blocks.map((block) => ScheduleBlock(
           day: block.day,
           startTime: _formatTime(block.start),
@@ -468,7 +617,7 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
       version: widget.initialDeclaration?.version ?? 1,
       createdAt: widget.initialDeclaration?.createdAt ?? '',
       updatedAt: DateTime.now().toIso8601String(),
-      currentResponsible: 'Persona declarante',
+      currentResponsible: 'Profesor',
       supervisorUid: widget.initialDeclaration?.supervisorUid ?? '',
       appointments: appointments,
       observations: _observationsController.text.trim(),
@@ -479,8 +628,8 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
     ));
   }
 
-  void _showMessage(String value) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
+  void _showMessage(String value, {bool isError = false}) {
+    AppMessage.show(context, value, isError: isError);
   }
 
   String _dateString(DateTime value) =>
@@ -498,6 +647,7 @@ class _AppointmentDraft {
     String? validFrom,
     String? validTo,
     bool isExternal = false,
+    String classroomId = '',
     List<_BlockDraft>? blocks,
   })  : workplace = TextEditingController(text: workplace),
         position = TextEditingController(text: position),
@@ -505,6 +655,7 @@ class _AppointmentDraft {
         validFrom = TextEditingController(text: validFrom ?? _today()),
         validTo = TextEditingController(text: validTo ?? _nextYear()),
         isExternal = isExternal,
+        classroomId = classroomId,
         blocks = blocks ?? [_BlockDraft()];
 
   final TextEditingController workplace;
@@ -513,6 +664,7 @@ class _AppointmentDraft {
   final TextEditingController validFrom;
   final TextEditingController validTo;
   bool isExternal;
+  String classroomId;
   final List<_BlockDraft> blocks;
 
   /// Crea los campos editables a partir de un nombramiento existente.
@@ -523,6 +675,7 @@ class _AppointmentDraft {
         validFrom: appointment.validFrom,
         validTo: appointment.validTo,
         isExternal: appointment.isExternal,
+        classroomId: appointment.classroomId,
         blocks: appointment.blocks.map(_BlockDraft.fromModel).toList(),
       );
 

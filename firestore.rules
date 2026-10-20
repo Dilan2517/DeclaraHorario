@@ -10,7 +10,7 @@ service cloud.firestore {
     }
 
     function hasRole(roleName) {
-      return signedIn() && userProfile().role == roleName;
+      return signedIn() && userProfile().active == true && userProfile().role == roleName;
     }
 
     function isHrOrAdmin() {
@@ -26,7 +26,8 @@ service cloud.firestore {
         && request.resource.data.id == resource.data.id
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.supervisorUid == resource.data.supervisorUid
-        && request.resource.data.period == resource.data.period;
+        && request.resource.data.period == resource.data.period
+        && request.resource.data.campusId == resource.data.campusId;
     }
 
     function sameDeclarationContent() {
@@ -92,6 +93,7 @@ service cloud.firestore {
 
     function ownerTransition() {
       return hasRole('declarant')
+        && resource.data.campusId == userProfile().campusId
         && resource.data.ownerUid == request.auth.uid
         && sameDeclarationIdentity()
         && (
@@ -127,6 +129,7 @@ service cloud.firestore {
 
     function supervisorTransition() {
       return hasRole('supervisor')
+        && resource.data.campusId == userProfile().campusId
         && resource.data.supervisorUid == request.auth.uid
         && sameDeclarationIdentity()
         && sameDeclarationContent()
@@ -144,7 +147,8 @@ service cloud.firestore {
     }
 
     function hrTransition() {
-      return (hasRole('hr') || hasRole('admin'))
+      return hasRole('hr')
+        && resource.data.campusId == userProfile().campusId
         && sameDeclarationIdentity()
         && sameDeclarationContent()
         && sameSignatures()
@@ -176,8 +180,11 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow read: if signedIn() && (request.auth.uid == userId || hasRole('admin'));
-      // Los perfiles y roles se provisionan desde la consola administrativa.
-      allow create, update, delete: if hasRole('admin');
+      // El primer perfil administrador se crea manualmente desde la consola.
+      // Después, el administrador general puede mantener las cuentas.
+      allow create, delete: if hasRole('admin');
+      // El usuario modifica solo sus credenciales en Authentication; el perfil lo gestiona administración.
+      allow update: if hasRole('admin');
     }
 
     match /periods/{periodId} {
@@ -190,23 +197,78 @@ service cloud.firestore {
       allow create, update, delete: if hasRole('admin');
     }
 
+    match /classrooms/{classroomId} {
+      allow read: if signedIn() && (
+        hasRole('admin') || resource.data.campusId == userProfile().campusId
+      );
+      allow create: if hasRole('admin')
+        && request.resource.data.campusId in ['sur', 'pacifico']
+        && request.resource.data.name is string
+        && request.resource.data.active is bool
+        && request.resource.data.weeklyHours is list;
+      allow update: if hasRole('admin')
+        && request.resource.data.campusId in ['sur', 'pacifico']
+        && request.resource.data.name is string
+        && request.resource.data.active is bool
+        && request.resource.data.weeklyHours is list;
+      allow delete: if hasRole('admin');
+    }
+
+    match /classroomRequests/{requestId} {
+      allow create: if hasRole('declarant')
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.campusId == userProfile().campusId
+        && request.resource.data.classroomId is string
+        && get(/databases/$(database)/documents/classrooms/$(request.resource.data.classroomId)).data.active == true
+        && get(/databases/$(database)/documents/classrooms/$(request.resource.data.classroomId)).data.campusId == userProfile().campusId
+        && request.resource.data.weeklyHours is list
+        && request.resource.data.status == 'PENDIENTE';
+
+      allow read: if hasRole('admin') || (
+        hasRole('declarant')
+        && resource.data.ownerUid == request.auth.uid
+      );
+
+      allow update: if hasRole('admin')
+        && resource.data.status == 'PENDIENTE'
+        && request.resource.data.status in ['APROBADA', 'RECHAZADA']
+        && request.resource.data.decisionBy == request.auth.uid
+        && request.resource.data.decisionAt is string
+        && (request.resource.data.status == 'APROBADA'
+          || (request.resource.data.decisionObservation is string
+            && request.resource.data.decisionObservation.size() > 0))
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.classroomId == resource.data.classroomId
+        && request.resource.data.campusId == resource.data.campusId
+        && request.resource.data.weeklyHours == resource.data.weeklyHours
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'updatedAt', 'decisionBy', 'decisionByName', 'decisionAt', 'decisionObservation'
+        ]);
+      allow delete: if false;
+    }
+
     match /declarations/{declarationId} {
-      allow create: if signedIn()
-        && hasRole('declarant')
+      allow create: if hasRole('declarant')
         && hasActivePeriod()
         && request.resource.data.period == get(/databases/$(database)/documents/periods/current).data.name
         && request.resource.data.supervisorUid is string
         && request.resource.data.supervisorUid.size() > 0
         && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.campusId is string
+        && request.resource.data.campusId == userProfile().campusId
         && request.resource.data.id == declarationId
         && request.resource.data.state == 'BORRADOR'
         && request.resource.data.version == 1;
 
       allow read: if signedIn() && (
-        resource.data.ownerUid == request.auth.uid
-        || (resource.data.supervisorUid == request.auth.uid
-          && resource.data.state in ['PENDIENTE_FIRMA_SUPERIOR', 'FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH', 'DEVUELTA'])
-        || isHrOrAdmin()
+        hasRole('admin')
+        || (resource.data.campusId == userProfile().campusId && (
+          (hasRole('declarant') && resource.data.ownerUid == request.auth.uid)
+          || (hasRole('supervisor')
+            && resource.data.supervisorUid == request.auth.uid
+            && resource.data.state in ['PENDIENTE_FIRMA_SUPERIOR', 'FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH', 'DEVUELTA'])
+          || hasRole('hr')
+        ))
       );
 
       allow update: if signedIn() && (

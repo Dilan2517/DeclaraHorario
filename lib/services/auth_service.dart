@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import '../core/email_validation.dart';
 import '../models/app_user.dart';
 
 /// Define las acciones comunes de autenticación.
@@ -25,7 +26,9 @@ class DemoAuthService implements AuthService {
       throw Exception('En modo demostración, la contraseña es demo123.');
     }
 
-    final cleanEmail = email.trim().isEmpty ? _defaultEmail(demoRole) : email.trim();
+    final cleanEmail = email.trim().isEmpty
+        ? _defaultEmail(demoRole)
+        : normalizeLoginEmail(email);
     final name = switch (demoRole) {
       UserRole.declarant => 'María Fernanda Solís',
       UserRole.supervisor => 'Carlos Andrés Jiménez',
@@ -44,12 +47,12 @@ class DemoAuthService implements AuthService {
       email: cleanEmail,
       name: name,
       role: demoRole,
-      unit: 'Sede del Sur',
+      unit: demoRole == UserRole.admin ? 'Administración general' : 'Sede del Sur',
       identification: demoRole == UserRole.declarant ? '1-1111-1111' : '',
       phone: demoRole == UserRole.declarant ? '8888-1000' : '',
       supervisorUid: 'demo-supervisor',
-      campusId: 'sur',
-      campusName: 'Sede del Sur',
+      campusId: demoRole == UserRole.admin ? '' : 'sur',
+      campusName: demoRole == UserRole.admin ? '' : 'Sede del Sur',
     );
   }
 
@@ -70,17 +73,26 @@ class FirebaseAuthService implements AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
-  /// Inicia sesión y valida que exista un perfil activo con rol y sede asignados.
+  /// Inicia sesión y valida que exista un perfil activo y un rol autorizado.
+  /// Los usuarios regulares deben tener una sede; el administrador general no.
   @override
   Future<AppUser> signIn(
     String email,
     String password,
     UserRole demoRole,
   ) async {
+    // Rechaza variantes con mayúsculas usando el mismo mensaje genérico
+    // que se utiliza cuando las credenciales no son correctas.
+    final rawEmail = email.trim();
+    if (!isLoginEmailCaseAllowed(rawEmail)) {
+      throw Exception('Correo o contraseña incorrectos.');
+    }
+    final enteredEmail = normalizeLoginEmail(rawEmail);
+
     late final UserCredential credential;
     try {
       credential = await _auth.signInWithEmailAndPassword(
-        email: email.trim(),
+        email: enteredEmail,
         password: password,
       );
     } on FirebaseAuthException catch (error) {
@@ -98,13 +110,43 @@ class FirebaseAuthService implements AuthService {
       if (!profile.exists || profile.data() == null) {
         throw Exception(
           'La cuenta inició sesión, pero no tiene perfil en users/{uid}. '
-          'El administrador debe crear el perfil y asignarle una sede.',
+          'El administrador debe crear el perfil y asignarle un rol válido.',
         );
       }
 
       final data = profile.data()!;
-      if (data['active'] == false) {
+      if (data['active'] != true) {
         throw Exception('Esta cuenta está deshabilitada. Contacte al administrador.');
+      }
+
+      final authEmail = normalizeLoginEmail(firebaseUser.email ?? '');
+      if (enteredEmail != authEmail) {
+        await _auth.signOut();
+        throw Exception('Correo o contraseña incorrectos.');
+      }
+
+      // Después de que la persona confirma el nuevo correo en Firebase,
+      // sincronizamos el perfil de Firestore sin permitir cambios en rol o sede.
+      final registeredEmail = normalizeLoginEmail(
+        (data['email'] ?? '').toString(),
+      );
+      if (registeredEmail != authEmail && firebaseUser.emailVerified) {
+        try {
+          await profile.reference.update({
+            'email': firebaseUser.email,
+            'updatedAt': DateTime.now().toIso8601String(),
+          });
+          data['email'] = firebaseUser.email;
+        } on FirebaseException {
+          await _auth.signOut();
+          throw Exception(
+            'Se verificó un cambio de correo, pero no se pudo actualizar el perfil. '
+            'Revise las reglas de Firestore y vuelva a iniciar sesión.',
+          );
+        }
+      } else if (registeredEmail != authEmail) {
+        await _auth.signOut();
+        throw Exception('Correo o contraseña incorrectos.');
       }
 
       final role = (data['role'] ?? '').toString().trim().toLowerCase();
@@ -117,14 +159,17 @@ class FirebaseAuthService implements AuthService {
 
       final campusId = (data['campusId'] ?? '').toString().trim();
       final campusName = (data['campusName'] ?? '').toString().trim();
-      if (campusId.isEmpty || campusName.isEmpty) {
+      // El administrador general trabaja en todas las sedes y no tiene una asignada.
+      // Los demás roles deben tener campusId y campusName en su perfil.
+      if (role != 'admin' && role != 'administrator' &&
+          (campusId.isEmpty || campusName.isEmpty)) {
         throw Exception(
           'El perfil no tiene una sede asignada. El administrador debe completar '
           'campusId y campusName en users/{uid}.',
         );
       }
 
-      data['email'] ??= firebaseUser.email ?? email.trim();
+      data['email'] ??= firebaseUser.email ?? enteredEmail;
       data['name'] ??= firebaseUser.displayName ?? firebaseUser.email ?? '';
       return AppUser.fromMap(firebaseUser.uid, data);
     } catch (_) {
@@ -145,7 +190,7 @@ class FirebaseAuthService implements AuthService {
       case 'user-not-found':
         return 'Correo o contraseña incorrectos.';
       case 'invalid-email':
-        return 'El correo electrónico no tiene un formato válido.';
+        return 'Correo electrónico inválido.';
       case 'user-disabled':
         return 'Esta cuenta está deshabilitada.';
       case 'too-many-requests':
@@ -153,7 +198,7 @@ class FirebaseAuthService implements AuthService {
       case 'network-request-failed':
         return 'No se pudo conectar. Revise su conexión a Internet.';
       default:
-        return 'No fue posible iniciar sesión ($code). Revise la configuración de Firebase.';
+        return 'No fue posible iniciar sesión. Inténtelo nuevamente o contacte al administrador.';
     }
   }
 }

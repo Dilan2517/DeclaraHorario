@@ -5,7 +5,7 @@ mixin DeclarationActions on AppControllerBase {
   Future<void> createDeclaration(Declaration draft) async {
     final currentUser = _requireUser();
     if (currentUser.role != UserRole.declarant) {
-      throw Exception('Solo la persona declarante puede crear una declaración.');
+      throw Exception('Solo el profesor puede crear una declaración.');
     }
     if (!periodActive) {
       throw Exception('El período está cerrado. Consulte al administrador antes de crear una declaración.');
@@ -30,7 +30,7 @@ mixin DeclarationActions on AppControllerBase {
       version: 1,
       createdAt: now,
       updatedAt: now,
-      currentResponsible: 'Persona declarante',
+      currentResponsible: 'Profesor',
       supervisorUid: currentUser.supervisorUid.isEmpty
           ? (isDemo ? 'demo-supervisor' : '')
           : currentUser.supervisorUid,
@@ -84,7 +84,7 @@ mixin DeclarationActions on AppControllerBase {
   ) async {
     final currentUser = _requireUser();
     if (original.ownerUid != currentUser.uid) {
-      throw Exception('Solo la persona declarante puede crear una nueva versión.');
+      throw Exception('Solo el profesor puede crear una nueva versión.');
     }
     if (original.state != 'DEVUELTA') {
       throw Exception('Solo se puede crear una versión nueva después de una devolución.');
@@ -105,7 +105,7 @@ mixin DeclarationActions on AppControllerBase {
       version: nextVersion,
       state: 'BORRADOR',
       updatedAt: now,
-      currentResponsible: 'Persona declarante',
+      currentResponsible: 'Profesor',
       returnObservation: '',
       signatures: [],
       versionHistory: history,
@@ -127,7 +127,7 @@ mixin DeclarationActions on AppControllerBase {
   Future<ValidationResult> validateDeclaration(Declaration declaration) async {
     final currentUser = _requireUser();
     if (declaration.ownerUid != currentUser.uid) {
-      throw Exception('Solo la persona declarante puede validar este borrador.');
+      throw Exception('Solo el profesor puede validar este borrador.');
     }
     if (declaration.state != 'BORRADOR') {
       throw Exception('La validación se ejecuta sobre un borrador.');
@@ -137,7 +137,7 @@ mixin DeclarationActions on AppControllerBase {
     final updated = declaration.copyWith(
       state: 'VALIDADA',
       updatedAt: DateTime.now().toIso8601String(),
-      currentResponsible: 'Persona declarante',
+      currentResponsible: 'Profesor',
       events: [
         ...declaration.events,
         _event(

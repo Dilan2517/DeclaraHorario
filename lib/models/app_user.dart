@@ -7,11 +7,11 @@ extension UserRoleText on UserRole {
   String get label {
     switch (this) {
       case UserRole.declarant:
-        return 'Persona declarante';
+        return 'Profesor';
       case UserRole.supervisor:
         return 'Superior jerárquico';
       case UserRole.hr:
-        return 'Administración / RR. HH.';
+        return 'Recursos Humanos';
       case UserRole.admin:
         return 'Administrador general';
     }

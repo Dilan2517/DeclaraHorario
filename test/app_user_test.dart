@@ -27,5 +27,19 @@ void main() {
         throwsFormatException,
       );
     });
+
+
+    test('el administrador general puede existir sin sede asignada', () {
+      final user = AppUser.fromMap('admin-1', {
+        'email': 'admin@example.com',
+        'name': 'Administrador general',
+        'role': 'admin',
+        'active': true,
+      });
+
+      expect(user.role, UserRole.admin);
+      expect(user.campusId, isEmpty);
+      expect(user.campusName, isEmpty);
+    });
   });
 }

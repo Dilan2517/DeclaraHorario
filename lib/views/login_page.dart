@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../controllers/app_controller.dart';
+import '../core/email_validation.dart';
 import '../models/app_user.dart';
 
 /// Presenta el ingreso al sistema y las cuentas de prueba disponibles.
@@ -15,10 +16,21 @@ class LoginPage extends StatefulWidget {
 
 class _LoginPageState extends State<LoginPage> {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController(text: 'declarante@ucr.ac.cr');
-  final _passwordController = TextEditingController(text: 'demo123');
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
   UserRole _role = UserRole.declarant;
   bool _obscurePassword = true;
+
+  @override
+  void initState() {
+    super.initState();
+    // Solo rellenar credenciales de ejemplo en modo de demostración.
+    // En Firebase, los campos deben comenzar vacíos.
+    if (widget.controller.isDemo) {
+      _emailController.text = _emailFor(_role);
+      _passwordController.text = 'demo123';
+    }
+  }
 
   @override
   void dispose() {
@@ -155,7 +167,7 @@ class _LoginPageState extends State<LoginPage> {
                                   controller: _emailController,
                                   keyboardType: TextInputType.emailAddress,
                                   decoration: const InputDecoration(labelText: 'Correo electrónico', prefixIcon: Icon(Icons.mail_outline), border: OutlineInputBorder()),
-                                  validator: (value) => value == null || !value.contains('@') ? 'Digite un correo válido.' : null,
+                                  validator: validateLoginEmail,
                                 ),
                                 const SizedBox(height: 15),
                                 TextFormField(
@@ -198,8 +210,6 @@ class _LoginPageState extends State<LoginPage> {
                                     label: Text(widget.controller.busy ? 'Ingresando...' : 'Entrar al sistema'),
                                   ),
                                 ),
-                                const SizedBox(height: 18),
-                                const Center(child: Text('IF0009 · Desarrollo de Software IV · 2026', style: TextStyle(color: Color(0xFF8A98A2), fontSize: 11))),
                               ],
                             ),
                           ),
@@ -218,10 +228,11 @@ class _LoginPageState extends State<LoginPage> {
 
   Future<void> _login() async {
     if (!_formKey.currentState!.validate()) return;
-    await widget.controller.signIn(_emailController.text, _passwordController.text, _role);
-    if (mounted && widget.controller.errorMessage != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.controller.errorMessage!)));
-    }
+    await widget.controller.signIn(
+      _emailController.text,
+      _passwordController.text,
+      _role,
+    );
   }
 
   String _emailFor(UserRole role) => switch (role) {

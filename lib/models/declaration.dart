@@ -39,6 +39,7 @@ class Appointment {
     required this.validTo,
     this.isExternal = false,
     this.blocks = const [],
+    this.classroomId = '',
   });
 
   final String workplace;
@@ -48,6 +49,8 @@ class Appointment {
   final String validTo;
   final bool isExternal;
   final List<ScheduleBlock> blocks;
+  /// Identificador del aula del catálogo seleccionada para este nombramiento.
+  final String classroomId;
 
   /// Convierte el nombramiento y sus bloques a un mapa serializable.
   Map<String, dynamic> toMap() => {
@@ -57,6 +60,7 @@ class Appointment {
         'validFrom': validFrom,
         'validTo': validTo,
         'isExternal': isExternal,
+        'classroomId': classroomId,
         'blocks': blocks.map((block) => block.toMap()).toList(),
       };
 
@@ -69,6 +73,7 @@ class Appointment {
         validFrom: (map['validFrom'] ?? '').toString(),
         validTo: (map['validTo'] ?? '').toString(),
         isExternal: map['isExternal'] == true,
+        classroomId: (map['classroomId'] ?? '').toString(),
         blocks: ((map['blocks'] as List?) ?? const [])
             .whereType<Map>()
             .map((item) => ScheduleBlock.fromMap(

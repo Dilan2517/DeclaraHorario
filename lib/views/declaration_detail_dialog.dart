@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
+import '../widgets/app_message.dart';
 import '../controllers/app_controller.dart';
 import '../models/app_user.dart';
 import '../models/declaration.dart';
@@ -32,65 +33,112 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
+    final declaration = _currentDeclaration();
+    final user = controller.user;
     return Dialog(
       insetPadding: const EdgeInsets.all(14),
       clipBehavior: Clip.antiAlias,
       child: SizedBox(
         width: math.min(1000.0, size.width - 28.0).toDouble(),
         height: math.min(850.0, size.height - 28.0).toDouble(),
-        child: AnimatedBuilder(
-          animation: controller,
-          builder: (context, _) {
-            final declaration = _currentDeclaration();
-            final user = controller.user;
-            if (user == null) return const Center(child: Text('La sesión finalizó.'));
-            return DefaultTabController(
-              length: 3,
-              child: Column(children: [
-                _header(declaration),
-                const Divider(height: 1),
-                const Material(
-                  color: Colors.white,
-                  child: TabBar(
-                    isScrollable: true,
-                    labelColor: Color(0xFF176B68),
-                    unselectedLabelColor: Color(0xFF71818B),
-                    indicatorColor: Color(0xFF176B68),
-                    tabs: [
-                      Tab(icon: Icon(Icons.description_outlined, size: 18), text: 'Declaración'),
-                      Tab(icon: Icon(Icons.timeline, size: 18), text: 'Seguimiento'),
-                      Tab(icon: Icon(Icons.history, size: 18), text: 'Versiones y firmas'),
-                    ],
-                  ),
+        child: user == null
+            ? const Center(child: Text('La sesión finalizó.'))
+            : DefaultTabController(
+                length: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(width: double.infinity, child: _header(declaration)),
+                    const Divider(height: 1),
+                    const Material(
+                      color: Colors.white,
+                      child: TabBar(
+                        isScrollable: true,
+                        labelColor: Color(0xFF176B68),
+                        unselectedLabelColor: Color(0xFF71818B),
+                        indicatorColor: Color(0xFF176B68),
+                        tabs: [
+                          Tab(icon: Icon(Icons.description_outlined, size: 18), text: 'Declaración'),
+                          Tab(icon: Icon(Icons.timeline, size: 18), text: 'Seguimiento'),
+                          Tab(icon: Icon(Icons.history, size: 18), text: 'Versiones y firmas'),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: TabBarView(children: [
+                        _declarationTab(declaration),
+                        _timelineTab(declaration),
+                        _versionsTab(declaration),
+                      ]),
+                    ),
+                    const Divider(height: 1),
+                    Container(
+                      color: Colors.white,
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          if (_working) const LinearProgressIndicator(minHeight: 2),
+                          if (_working) const SizedBox(height: 8),
+                          _buildActions(declaration, user),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                Expanded(
-                  child: TabBarView(children: [
-                    _declarationTab(declaration),
-                    _timelineTab(declaration),
-                    _versionsTab(declaration),
-                  ]),
-                ),
-                const Divider(height: 1),
-                Container(
-                  color: Colors.white,
-                  padding: const EdgeInsets.all(14),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                    if (_working) const LinearProgressIndicator(minHeight: 2),
-                    if (_working) const SizedBox(height: 8),
-                    _buildActions(declaration, user),
-                  ]),
-                ),
-              ]),
-            );
-          },
-        ),
+              ),
       ),
     );
+  }
+
+  /// Espera a que el diálogo secundario termine su animación de cierre antes
+  /// de continuar con acciones que modifican el estado o descartan otro diálogo.
+  Future<T?> _showDialogAndWait<T>(WidgetBuilder builder) async {
+    ModalRoute<dynamic>? dialogRoute;
+    final result = await showDialog<T>(
+      context: context,
+      builder: (dialogContext) {
+        dialogRoute ??= ModalRoute.of(dialogContext);
+        return builder(dialogContext);
+      },
+    );
+    if (dialogRoute != null) await dialogRoute!.completed;
+    return result;
+  }
+
+  /// Cierra el detalle antes de ejecutar una acción que cambia el estado.
+  /// Así el árbol de pestañas no se reconstruye durante la transición de rutas.
+  Future<void> _runAfterClose(
+    Future<void> Function() action, {
+    required String successMessage,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final screenWidth = MediaQuery.of(context).size.width;
+    final navigator = Navigator.of(context);
+    final detailRoute = ModalRoute.of(context);
+    navigator.pop();
+    if (detailRoute != null) await detailRoute.completed;
+    try {
+      await action();
+      AppMessage.showOnMessenger(
+        messenger,
+        successMessage,
+        width: screenWidth >= 500 ? 380 : null,
+      );
+    } catch (error) {
+      AppMessage.showOnMessenger(
+        messenger,
+        error.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+        width: screenWidth >= 500 ? 380 : null,
+      );
+    }
   }
 
   // Encabezado con estado y barra de pestañas más panel de detalle.
   Widget _header(Declaration declaration) {
     return Container(
+      width: double.infinity,
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(22, 18, 18, 16),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -128,7 +176,7 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
         padding: const EdgeInsets.all(20),
         children: [
           _sectionCard(
-            title: 'Datos de la persona declarante',
+            title: 'Datos del profesor',
             icon: Icons.person_outline,
             child: Wrap(
               spacing: 24,
@@ -219,44 +267,10 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
 
   Widget _timelineTab(Declaration declaration) {
     final events = declaration.events.reversed.toList();
-    final eventNames = declaration.events.map((event) => event.event).toSet();
-    final milestones = <(String, String)>[
-      ('Creada', 'Declaración creada'),
-      ('Validada', 'Validación ejecutada'),
-      ('Firmada por declarante', 'Firma de persona declarante registrada'),
-      ('Pendiente de firma del superior', 'Enviada al superior jerárquico para revisión'),
-      ('Recepción administrativa', 'Recepción administrativa registrada'),
-      ('Finalizada', 'Trámite finalizado'),
-    ];
     return ListView(
       padding: const EdgeInsets.all(22),
       children: [
-        const Text('Seguimiento del trámite', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF193F51))),
-        const SizedBox(height: 7),
-        const Text('Hitos principales de la declaración y registro detallado de las actuaciones.', style: TextStyle(fontSize: 11, color: Color(0xFF71818B))),
-        const SizedBox(height: 14),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFE1E8EC))),
-          child: Column(children: milestones.map((milestone) {
-            final reached = eventNames.contains(milestone.$2);
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7),
-              child: Row(children: [
-                Icon(reached ? Icons.check_circle : Icons.radio_button_unchecked, color: reached ? const Color(0xFF176B68) : const Color(0xFFB5C0C7), size: 20),
-                const SizedBox(width: 10),
-                Expanded(child: Text(milestone.$1, style: TextStyle(fontSize: 12, fontWeight: reached ? FontWeight.w700 : FontWeight.w400, color: reached ? const Color(0xFF244758) : const Color(0xFF71818B)))),
-                if (reached) const Text('Completado', style: TextStyle(fontSize: 10, color: Color(0xFF176B68))),
-              ]),
-            );
-          }).toList()),
-        ),
-        if (declaration.state == 'DEVUELTA') ...[
-          const SizedBox(height: 10),
-          Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFFFF4E8), borderRadius: BorderRadius.circular(10)), child: Text('Devuelta para corrección: ${declaration.returnObservation}', style: const TextStyle(color: Color(0xFF8A4B22), fontSize: 12))),
-        ],
-        const SizedBox(height: 22),
-        const Text('Historial de actuaciones', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF193F51))),
+        const Text('Historial del trámite', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF193F51))),
         const SizedBox(height: 7),
         const Text('Los eventos se muestran del más reciente al más antiguo.', style: TextStyle(fontSize: 11, color: Color(0xFF71818B))),
         const SizedBox(height: 18),
@@ -336,7 +350,7 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
                 : Column(children: declaration.signatures.map((signature) => ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: const CircleAvatar(backgroundColor: Color(0xFFE5F2E9), child: Icon(Icons.verified_user_outlined, color: Color(0xFF3C815A), size: 18)),
-                    title: Text(signature.kind == 'declarant' ? 'Persona declarante: ${signature.name}' : 'Superior jerárquico: ${signature.name}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    title: Text(signature.kind == 'declarant' ? 'Profesor: ${signature.name}' : 'Superior jerárquico: ${signature.name}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                     subtitle: Text('${_dateTimeLabel(signature.dateTime)} · Versión ${signature.version}\nID: ${signature.signatureId}\nSHA-256: ${signature.hash}', style: const TextStyle(fontSize: 10, height: 1.5)),
                   )).toList()),
           ),
@@ -378,26 +392,26 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
       actions.add(_action(Icons.rule, 'Validar horario', () => _validate(declaration), primary: true));
     }
     if (isOwner && declaration.state == 'VALIDADA') {
-      actions.add(_action(Icons.draw_outlined, 'Preparar firma', () => _run(() => controller.requestDeclarantSignature(declaration)), primary: true));
+      actions.add(_action(Icons.draw_outlined, 'Preparar firma', () => _runAfterClose(() => controller.requestDeclarantSignature(declaration), successMessage: 'Declaración preparada para la firma.'), primary: true));
     }
     if (isOwner && declaration.state == 'PENDIENTE_FIRMA_DECLARANTE') {
       actions.add(_action(Icons.verified_outlined, 'Firmar bajo juramento', () => _confirmDeclarantSignature(declaration), primary: true));
     }
     if (isOwner && declaration.state == 'FIRMADA_POR_DECLARANTE') {
-      actions.add(_action(Icons.send_outlined, 'Enviar al superior', () => _run(() => controller.sendToSupervisor(declaration)), primary: true));
+      actions.add(_action(Icons.send_outlined, 'Enviar al superior', () => _runAfterClose(() => controller.sendToSupervisor(declaration), successMessage: 'Declaración enviada al superior.'), primary: true));
     }
     if (user.role == UserRole.supervisor && declaration.state == 'PENDIENTE_FIRMA_SUPERIOR') {
       actions.add(_action(Icons.draw, 'Aprobar y firmar', () => _confirmSupervisorSignature(declaration), primary: true));
       actions.add(_action(Icons.assignment_return_outlined, 'Devolver', () => _returnForCorrection(declaration)));
     }
     if (user.role == UserRole.supervisor && declaration.state == 'FIRMADA_POR_SUPERIOR') {
-      actions.add(_action(Icons.forward_to_inbox_outlined, 'Enviar a RR. HH.', () => _run(() => controller.sendToHr(declaration)), primary: true));
+      actions.add(_action(Icons.forward_to_inbox_outlined, 'Enviar a RR. HH.', () => _runAfterClose(() => controller.sendToHr(declaration), successMessage: 'Declaración enviada a Recursos Humanos.'), primary: true));
     }
     if ((user.role == UserRole.hr || user.role == UserRole.admin) && declaration.state == 'ENVIADA_A_RRHH') {
-      actions.add(_action(Icons.move_to_inbox_outlined, 'Registrar recepción', () => _run(() => controller.receiveByHr(declaration)), primary: true));
+      actions.add(_action(Icons.move_to_inbox_outlined, 'Registrar recepción', () => _runAfterClose(() => controller.receiveByHr(declaration), successMessage: 'Recepción registrada.'), primary: true));
     }
     if ((user.role == UserRole.hr || user.role == UserRole.admin) && declaration.state == 'RECIBIDA_RRHH') {
-      actions.add(_action(Icons.check_circle_outline, 'Finalizar trámite', () => _run(() => controller.finalizeDeclaration(declaration)), primary: true));
+      actions.add(_action(Icons.check_circle_outline, 'Finalizar trámite', () => _runAfterClose(() => controller.finalizeDeclaration(declaration), successMessage: 'Trámite finalizado.'), primary: true));
     }
     if (isOwner && declaration.state == 'DEVUELTA') {
       actions.add(_action(Icons.edit_document, 'Corregir / nueva versión', () => _newVersion(declaration), primary: true));
@@ -422,9 +436,8 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     try {
       final result = await controller.validateDeclaration(declaration);
       if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
+      await _showDialogAndWait<void>(
+        (dialogContext) => AlertDialog(
           title: Row(children: [
             Icon(result.isValid ? Icons.check_circle_outline : Icons.error_outline, color: result.isValid ? const Color(0xFF34825E) : Colors.redAccent),
             const SizedBox(width: 9),
@@ -457,7 +470,7 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
       );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))));
+        AppMessage.show(context, error.toString().replaceFirst('Exception: ', ''), isError: true);
       }
     } finally {
       if (mounted) setState(() => _working = false);
@@ -475,9 +488,8 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
 
   Future<void> _confirmDeclarantSignature(Declaration declaration) async {
     bool confirmed = false;
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
+    final accepted = await _showDialogAndWait<bool>(
+      (dialogContext) => StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
         title: const Text('Declaración bajo juramento'),
         content: SizedBox(width: 520, child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Text('Declaro bajo juramento que los datos personales, nombramientos y horarios consignados son verdaderos y completos. Comprendo que la firma registrada es una confirmación interna del sistema y no una firma digital certificada.', style: TextStyle(height: 1.5)),
@@ -496,13 +508,17 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
         ],
       )),
     );
-    if (accepted == true) await _run(() => controller.signAsDeclarant(declaration));
+    if (accepted == true) {
+      await _runAfterClose(
+        () => controller.signAsDeclarant(declaration),
+        successMessage: 'Declaración firmada por el profesor.',
+      );
+    }
   }
 
   Future<void> _confirmSupervisorSignature(Declaration declaration) async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
+    final accepted = await _showDialogAndWait<bool>(
+      (dialogContext) => AlertDialog(
         title: const Text('Aprobar declaración'),
         content: const Text('Al confirmar, quedará registrada su firma interna asociada a esta versión y el trámite podrá enviarse a RR. HH.'),
         actions: [
@@ -511,73 +527,101 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
         ],
       ),
     );
-    if (accepted == true) await _run(() => controller.signAsSupervisor(declaration));
+    if (accepted == true) {
+      await _runAfterClose(
+        () => controller.signAsSupervisor(declaration),
+        successMessage: 'Declaración aprobada y firmada.',
+      );
+    }
   }
 
   Future<void> _returnForCorrection(Declaration declaration) async {
-    final observationController = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    final observation = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Devolver para corrección'),
-        content: SizedBox(width: 480, child: Form(key: formKey, child: TextFormField(
-          controller: observationController,
-          minLines: 3,
-          maxLines: 5,
-          decoration: const InputDecoration(labelText: 'Motivo de la devolución', hintText: 'Explique qué debe corregirse...', border: OutlineInputBorder(), alignLabelWithHint: true),
-          validator: (value) => value == null || value.trim().isEmpty ? 'La observación es obligatoria.' : null,
-        ))),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancelar')),
-          FilledButton(onPressed: () {
-            if (formKey.currentState!.validate()) Navigator.of(dialogContext).pop(observationController.text.trim());
-          }, child: const Text('Confirmar devolución')),
-        ],
+    final observation = await _showDialogAndWait<String>(
+      (dialogContext) => const _TextInputPromptDialog(
+        title: 'Devolver para corrección',
+        fieldLabel: 'Motivo de la devolución',
+        hintText: 'Explique qué debe corregirse...',
+        confirmLabel: 'Confirmar devolución',
+        requiredMessage: 'La observación es obligatoria.',
+        width: 480,
+        minLines: 3,
+        maxLines: 5,
       ),
     );
-    observationController.dispose();
-    if (observation != null) await _run(() => controller.returnForCorrection(declaration, observation));
+    if (observation == null || observation.trim().isEmpty || !mounted) return;
+
+    // El formulario secundario ya terminó su animación y liberó sus widgets.
+    // Cerramos el detalle completamente antes de cambiar la declaración.
+    final messenger = ScaffoldMessenger.of(context);
+    final screenWidth = MediaQuery.of(context).size.width;
+    final navigator = Navigator.of(context);
+    final detailRoute = ModalRoute.of(context);
+    navigator.pop();
+    if (detailRoute != null) await detailRoute.completed;
+
+    try {
+      await controller.returnForCorrection(declaration, observation.trim());
+      AppMessage.showOnMessenger(
+        messenger,
+        'Declaración devuelta para corrección.',
+        width: screenWidth >= 500 ? 380 : null,
+      );
+    } catch (error) {
+      AppMessage.showOnMessenger(
+        messenger,
+        error.toString().replaceFirst('Exception: ', ''),
+        isError: true,
+        width: screenWidth >= 500 ? 380 : null,
+      );
+    }
   }
 
   Future<void> _editDraft(Declaration declaration) async {
-    final draft = await Navigator.of(context).push<Declaration>(MaterialPageRoute(
-      builder: (_) => DeclarationFormPage(initialDeclaration: declaration, repository: controller.repository),
-    ));
-    if (draft == null || !mounted) return;
-    await _run(() => controller.updateDraft(declaration, draft));
+    final route = MaterialPageRoute<Declaration>(
+      builder: (_) => DeclarationFormPage(initialDeclaration: declaration, initialUser: controller.user, repository: controller.repository),
+    );
+    final draft = await Navigator.of(context).push<Declaration>(route);
+    if (draft == null) return;
+    await route.completed;
+    if (!mounted) return;
+    await _runAfterClose(
+      () => controller.updateDraft(declaration, draft),
+      successMessage: 'Datos actualizados.',
+    );
   }
 
   Future<void> _newVersion(Declaration declaration) async {
-    final draft = await Navigator.of(context).push<Declaration>(MaterialPageRoute(
-      builder: (_) => DeclarationFormPage(initialDeclaration: declaration, repository: controller.repository),
-    ));
-    if (draft == null || !mounted) return;
-    await _run(() => controller.createNewVersion(declaration, draft));
+    final route = MaterialPageRoute<Declaration>(
+      builder: (_) => DeclarationFormPage(initialDeclaration: declaration, initialUser: controller.user, repository: controller.repository),
+    );
+    final draft = await Navigator.of(context).push<Declaration>(route);
+    if (draft == null) return;
+    await route.completed;
+    if (!mounted) return;
+    await _runAfterClose(
+      () => controller.createNewVersion(declaration, draft),
+      successMessage: 'Nueva versión guardada.',
+    );
   }
 
   Future<void> _cancel(Declaration declaration) async {
-    final reasonController = TextEditingController();
-    final reason = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Anular trámite'),
-        content: SizedBox(width: 450, child: TextField(
-          controller: reasonController,
-          minLines: 2,
-          maxLines: 4,
-          decoration: const InputDecoration(labelText: 'Motivo', border: OutlineInputBorder()),
-        )),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancelar')),
-          FilledButton(onPressed: () {
-            if (reasonController.text.trim().isNotEmpty) Navigator.of(dialogContext).pop(reasonController.text.trim());
-          }, child: const Text('Anular')),
-        ],
+    final reason = await _showDialogAndWait<String>(
+      (dialogContext) => const _TextInputPromptDialog(
+        title: 'Anular trámite',
+        fieldLabel: 'Motivo',
+        hintText: 'Escriba el motivo de la anulación...',
+        confirmLabel: 'Anular',
+        requiredMessage: 'El motivo es obligatorio.',
+        width: 450,
+        minLines: 2,
+        maxLines: 4,
       ),
     );
-    reasonController.dispose();
-    if (reason != null) await _run(() => controller.cancelDeclaration(declaration, reason));
+    if (reason == null || reason.trim().isEmpty || !mounted) return;
+    await _runAfterClose(
+      () => controller.cancelDeclaration(declaration, reason.trim()),
+      successMessage: 'Declaración anulada.',
+    );
   }
 
   Future<void> _generatePdf(Declaration declaration, {bool uploadFinal = false}) async {
@@ -591,29 +635,117 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
         final url = await controller.repository.uploadFinalPdf(declaration.id, bytes);
         await controller.recordPdfUpload(declaration, url);
         if (controller.isDemo && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('PDF enviado al cuadro de impresión. Para guardarlo en la nube, configure Firebase.')));
+          AppMessage.show(context, 'PDF enviado al cuadro de impresión. Para guardarlo en la nube, configure Firebase.');
         } else if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('PDF final guardado en Cloud Storage.')));
+          AppMessage.show(context, 'PDF final guardado en Cloud Storage.');
         }
       }
     });
   }
 
-  Future<void> _run(Future<void> Function() action) async {
-    setState(() => _working = true);
+  Future<bool> _run(Future<void> Function() action) async {
+    if (mounted) setState(() => _working = true);
     try {
       await action();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Acción registrada correctamente.')));
+        AppMessage.show(context, 'Acción registrada correctamente.');
       }
+      return true;
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))));
+        AppMessage.show(
+          context,
+          error.toString().replaceFirst('Exception: ', ''),
+          isError: true,
+        );
       }
+      return false;
     } finally {
       if (mounted) setState(() => _working = false);
     }
   }
+}
+
+class _TextInputPromptDialog extends StatefulWidget {
+  const _TextInputPromptDialog({
+    required this.title,
+    required this.fieldLabel,
+    required this.hintText,
+    required this.confirmLabel,
+    required this.requiredMessage,
+    required this.width,
+    required this.minLines,
+    required this.maxLines,
+  });
+
+  final String title;
+  final String fieldLabel;
+  final String hintText;
+  final String confirmLabel;
+  final String requiredMessage;
+  final double width;
+  final int minLines;
+  final int maxLines;
+
+  @override
+  State<_TextInputPromptDialog> createState() => _TextInputPromptDialogState();
+}
+
+class _TextInputPromptDialogState extends State<_TextInputPromptDialog> {
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  late final TextEditingController _textController;
+
+  @override
+  void initState() {
+    super.initState();
+    _textController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _textController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.title),
+        content: SizedBox(
+          width: widget.width,
+          child: Form(
+            key: _formKey,
+            child: TextFormField(
+              controller: _textController,
+              minLines: widget.minLines,
+              maxLines: widget.maxLines,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: widget.fieldLabel,
+                hintText: widget.hintText,
+                border: const OutlineInputBorder(),
+                alignLabelWithHint: true,
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? widget.requiredMessage
+                  : null,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (_formKey.currentState?.validate() ?? false) {
+                Navigator.of(context).pop(_textController.text.trim());
+              }
+            },
+            child: Text(widget.confirmLabel),
+          ),
+        ],
+      );
 }
 
 class _StatusBadge extends StatelessWidget {
