@@ -2,9 +2,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:declarahorario/models/declaration.dart';
 import 'package:declarahorario/services/signature_integrity_service.dart';
 
+  /// Registra las pruebas de integridad de las firmas.
 void main() {
   final service = SignatureIntegrityService();
 
+  /// Registra las pruebas de integridad de las firmas.
   Declaration sample({String state = 'BORRADOR', String observation = 'Horario docente'}) => Declaration(
         id: 'test-1', ownerUid: 'user-1', ownerName: 'Persona de prueba',
         identification: '123', phone: '8888', email: 'test@example.com',

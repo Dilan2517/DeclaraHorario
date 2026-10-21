@@ -7,16 +7,18 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
-/// Opciones temporales que permiten compilar antes de enlazar un proyecto real.
-/// FlutterFire debe reemplazar estas opciones por las de su proyecto.
+/// Contiene la configuración de Firebase para las plataformas definidas.
+/// Selecciona las opciones correspondientes al entorno de ejecución.
+/// Permite inicializar Firebase desde el punto de entrada.
 class DefaultFirebaseOptions {
-  /// Devuelve la configuración de la plataforma web.
+  /// Selecciona las opciones de Firebase para la plataforma actual.
+  /// Distingue entre las plataformas que admite la configuración.
+  /// Devuelve los parámetros para inicializar los servicios de Firebase.
   static FirebaseOptions get currentPlatform {
     if (kIsWeb) return web;
     throw UnsupportedError('Este proyecto está preparado para Flutter Web.');
   }
 
-  /// Valores de marcador, no corresponden a un proyecto real de Firebase.
 
   static const FirebaseOptions web = FirebaseOptions(
     apiKey: 'AIzaSyAnN1tn78zPErZjkTZKa7gnuroOBCSeELk',

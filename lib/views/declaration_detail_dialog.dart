@@ -3,15 +3,22 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
-import '../widgets/app_message.dart';
 import '../controllers/app_controller.dart';
+import '../core/app_theme.dart';
+import '../core/status_labels.dart';
 import '../models/app_user.dart';
 import '../models/declaration.dart';
 import '../services/pdf_service.dart';
+import '../widgets/app_message.dart';
 import 'declaration_form_page.dart';
 
-/// Muestra datos, horarios, versiones, firmas y acciones permitidas por rol.
+/// Presenta el detalle de una declaración y sus acciones disponibles.
+/// Organiza los datos, el seguimiento, las versiones y las firmas.
+/// Respeta el rol y el estado del trámite al mostrar operaciones.
 class DeclarationDetailDialog extends StatefulWidget {
+  /// Crea una instancia de DeclarationDetailDialog.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const DeclarationDetailDialog({
     super.key,
     required this.controller,
@@ -21,15 +28,27 @@ class DeclarationDetailDialog extends StatefulWidget {
   final AppController controller;
   final Declaration declaration;
 
+  /// Crea el objeto que administra el estado del componente.
+  /// Asocia la pantalla con la clase que controla sus cambios.
+  /// Devuelve la instancia de estado que utilizará Flutter.
   @override
   State<DeclarationDetailDialog> createState() => _DeclarationDetailDialogState();
 }
 
+/// Administra las pestañas y acciones del detalle de una declaración.
+/// Coordina validación, firmas, devolución, eliminación y generación del PDF.
+/// Actualiza o cierra la vista según el resultado de cada operación.
 class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
+  /// Obtiene el valor calculado de controller.
+  /// Consulta el estado o los datos que corresponden al objeto actual.
+  /// Expone la información sin modificar los campos originales.
   AppController get controller => widget.controller;
   final PdfService _pdfService = PdfService();
   bool _working = false;
 
+  /// Construye la interfaz visual del componente.
+  /// Organiza los elementos, datos y acciones que corresponden a la pantalla.
+  /// Devuelve los widgets que Flutter presenta a la persona usuaria.
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
@@ -54,9 +73,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
                       color: Colors.white,
                       child: TabBar(
                         isScrollable: true,
-                        labelColor: Color(0xFF176B68),
-                        unselectedLabelColor: Color(0xFF71818B),
-                        indicatorColor: Color(0xFF176B68),
+                        labelColor: AppPalette.primary,
+                        unselectedLabelColor: AppPalette.muted,
+                        indicatorColor: AppPalette.primary,
                         tabs: [
                           Tab(icon: Icon(Icons.description_outlined, size: 18), text: 'Declaración'),
                           Tab(icon: Icon(Icons.timeline, size: 18), text: 'Seguimiento'),
@@ -91,8 +110,6 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     );
   }
 
-  /// Espera a que el diálogo secundario termine su animación de cierre antes
-  /// de continuar con acciones que modifican el estado o descartan otro diálogo.
   Future<T?> _showDialogAndWait<T>(WidgetBuilder builder) async {
     ModalRoute<dynamic>? dialogRoute;
     final result = await showDialog<T>(
@@ -106,8 +123,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     return result;
   }
 
-  /// Cierra el detalle antes de ejecutar una acción que cambia el estado.
-  /// Así el árbol de pestañas no se reconstruye durante la transición de rutas.
+  /// Gestiona la operación run After Close.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Future<void> _runAfterClose(
     Future<void> Function() action, {
     required String successMessage,
@@ -136,6 +154,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
   }
 
   // Encabezado con estado y barra de pestañas más panel de detalle.
+  /// Gestiona la operación header.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _header(Declaration declaration) {
     return Container(
       width: double.infinity,
@@ -145,19 +166,19 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
         Container(
           width: 45,
           height: 45,
-          decoration: BoxDecoration(color: const Color(0xFFE7F2F0), borderRadius: BorderRadius.circular(13)),
-          child: const Icon(Icons.assignment_outlined, color: Color(0xFF176B68), size: 24),
+          decoration: BoxDecoration(color: AppPalette.primarySoft, borderRadius: BorderRadius.circular(13)),
+          child: const Icon(Icons.assignment_outlined, color: AppPalette.primary, size: 24),
         ),
         const SizedBox(width: 13),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(declaration.appointments.isEmpty ? 'Declaración jurada' : declaration.appointments.first.workplace,
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF17394B))),
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppPalette.ink)),
           const SizedBox(height: 4),
-          Text('${declaration.ownerName} · Versión ${declaration.version} · ${declaration.unit}', style: const TextStyle(fontSize: 11, color: Color(0xFF70808A))),
+          Text('${declaration.ownerName} · Versión ${declaration.version} · ${declaration.unit}', style: const TextStyle(fontSize: 11, color: AppPalette.muted)),
           const SizedBox(height: 7),
           Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            _StatusBadge(state: declaration.state),
-            Text('Responsable: ${declaration.currentResponsible}', style: const TextStyle(fontSize: 10, color: Color(0xFF70808A))),
+            DeclarationStatusChip(state: declaration.state, compact: true),
+            Text('Responsable: ${declaration.currentResponsible}', style: const TextStyle(fontSize: 10, color: AppPalette.muted)),
           ]),
         ])),
         IconButton(tooltip: 'Cerrar', onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close)),
@@ -165,6 +186,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     );
   }
 
+  /// Gestiona la operación current Declaration.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Declaration _currentDeclaration() {
     for (final item in controller.declarations) {
       if (item.id == widget.declaration.id) return item;
@@ -172,6 +196,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     return widget.declaration;
   }
 
+  /// Construye la pestaña con los datos de la declaración.
+  /// Organiza los datos personales, nombramientos y horarios.
+  /// Presenta el contenido del trámite en modo de consulta o revisión.
   Widget _declarationTab(Declaration declaration) => ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -207,13 +234,13 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFB),
+                          color: AppPalette.surfaceAlt,
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFE0E7ED)),
+                          border: Border.all(color: AppPalette.border),
                         ),
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text('${entry.key + 1}. ${appointment.workplace}${appointment.isExternal ? ' · Otra institución' : ''}',
-                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF1E4354))),
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppPalette.ink)),
                           const SizedBox(height: 8),
                           Wrap(spacing: 24, runSpacing: 8, children: [
                             _detailField('Cargo o categoría', appointment.position),
@@ -252,35 +279,38 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
             title: 'Observaciones',
             icon: Icons.notes_outlined,
             child: Text(declaration.observations.isEmpty ? 'Sin observaciones.' : declaration.observations,
-                style: const TextStyle(height: 1.5, color: Color(0xFF465D6B))),
+                style: const TextStyle(height: 1.5, color: AppPalette.text)),
           ),
           if (declaration.returnObservation.isNotEmpty) ...[
             const SizedBox(height: 14),
             _sectionCard(
               title: 'Observación de devolución',
               icon: Icons.assignment_return_outlined,
-              child: Text(declaration.returnObservation, style: const TextStyle(color: Color(0xFF9D5336), height: 1.45)),
+              child: Text(declaration.returnObservation, style: const TextStyle(color: AppPalette.warning, height: 1.45)),
             ),
           ],
         ],
       );
 
+  /// Construye la pestaña de seguimiento del trámite.
+  /// Ordena los eventos y muestra actor, fecha, estados y observaciones.
+  /// Presenta los estados con etiquetas legibles para la persona usuaria.
   Widget _timelineTab(Declaration declaration) {
     final events = declaration.events.reversed.toList();
     return ListView(
       padding: const EdgeInsets.all(22),
       children: [
-        const Text('Historial del trámite', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF193F51))),
+        const Text('Historial del trámite', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppPalette.ink)),
         const SizedBox(height: 7),
-        const Text('Los eventos se muestran del más reciente al más antiguo.', style: TextStyle(fontSize: 11, color: Color(0xFF71818B))),
+        const Text('Los eventos se muestran del más reciente al más antiguo.', style: TextStyle(fontSize: 11, color: AppPalette.muted)),
         const SizedBox(height: 18),
         if (events.isEmpty) const Text('No hay actividad registrada.'),
         ...events.asMap().entries.map((entry) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(
             width: 38,
             child: Column(children: [
-              Container(width: 28, height: 28, decoration: const BoxDecoration(color: Color(0xFFE5F1EF), shape: BoxShape.circle), child: const Icon(Icons.check, color: Color(0xFF176B68), size: 16)),
-              if (entry.key < events.length - 1) Container(width: 2, height: 56, color: const Color(0xFFDCE8E6)),
+              Container(width: 28, height: 28, decoration: const BoxDecoration(color: AppPalette.primarySoft, shape: BoxShape.circle), child: const Icon(Icons.check, color: AppPalette.primary, size: 16)),
+              if (entry.key < events.length - 1) Container(width: 2, height: 56, color: AppPalette.primarySoft),
             ]),
           ),
           const SizedBox(width: 10),
@@ -288,18 +318,22 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
             child: Container(
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(13),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFE1E8EC))),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppPalette.border)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(entry.value.event, style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF244758), fontSize: 13)),
+                Text(entry.value.event, style: const TextStyle(fontWeight: FontWeight.w800, color: AppPalette.ink, fontSize: 13)),
                 const SizedBox(height: 5),
-                Text('${entry.value.userName} · ${_dateTimeLabel(entry.value.dateTime)} · Versión ${entry.value.version}', style: const TextStyle(fontSize: 10.5, color: Color(0xFF71818B))),
+                Text('${entry.value.userName} · ${_dateTimeLabel(entry.value.dateTime)} · Versión ${entry.value.version}', style: const TextStyle(fontSize: 10.5, color: AppPalette.muted)),
                 if (entry.value.previousState.isNotEmpty || entry.value.newState.isNotEmpty) ...[
                   const SizedBox(height: 6),
-                  Text('${entry.value.previousState.isEmpty ? 'Inicio' : entry.value.previousState}  →  ${entry.value.newState}', style: const TextStyle(fontSize: 10.5, color: Color(0xFF176B68), fontWeight: FontWeight.w700)),
+                  DeclarationStatusTransition(
+                    previousState: entry.value.previousState,
+                    newState: entry.value.newState,
+                    compact: true,
+                  ),
                 ],
                 if (entry.value.observation.isNotEmpty) ...[
                   const SizedBox(height: 6),
-                  Text(entry.value.observation, style: const TextStyle(fontSize: 11.5, height: 1.4, color: Color(0xFF506672))),
+                  Text(entry.value.observation, style: const TextStyle(fontSize: 11.5, height: 1.4, color: AppPalette.text)),
                 ],
               ]),
             ),
@@ -309,6 +343,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     );
   }
 
+  /// Construye la pestaña de versiones y firmas.
+  /// Muestra las versiones conservadas y las firmas asociadas.
+  /// Permite verificar qué contenido corresponde a cada versión.
   Widget _versionsTab(Declaration declaration) => ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -316,10 +353,18 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
             title: 'Versión activa',
             icon: Icons.description_outlined,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Versión ${declaration.version} · ${declaration.state}', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF244758))),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('Versión ${declaration.version}', style: const TextStyle(fontWeight: FontWeight.w800, color: AppPalette.ink)),
+                  DeclarationStatusChip(state: declaration.state, compact: true),
+                ],
+              ),
               const SizedBox(height: 6),
-              Text('Creada: ${_dateTimeLabel(declaration.createdAt)}', style: const TextStyle(fontSize: 11, color: Color(0xFF71818B))),
-              Text('Última actualización: ${_dateTimeLabel(declaration.updatedAt)}', style: const TextStyle(fontSize: 11, color: Color(0xFF71818B))),
+              Text('Creada: ${_dateTimeLabel(declaration.createdAt)}', style: const TextStyle(fontSize: 11, color: AppPalette.muted)),
+              Text('Última actualización: ${_dateTimeLabel(declaration.updatedAt)}', style: const TextStyle(fontSize: 11, color: AppPalette.muted)),
             ]),
           ),
           const SizedBox(height: 14),
@@ -335,8 +380,16 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
                     final oldSignatures = (version['signatures'] as List?) ?? const [];
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: const CircleAvatar(backgroundColor: Color(0xFFE9F2F0), child: Icon(Icons.lock_outline, color: Color(0xFF176B68), size: 19)),
-                      title: Text('Versión $number · $state', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                      leading: const CircleAvatar(backgroundColor: AppPalette.primarySoft, child: Icon(Icons.lock_outline, color: AppPalette.primary, size: 19)),
+                      title: Wrap(
+                        spacing: 8,
+                        runSpacing: 5,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text('Versión $number', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                          DeclarationStatusChip(state: state, compact: true),
+                        ],
+                      ),
                       subtitle: Text('Actualización: ${_dateTimeLabel(updatedAt)} · ${oldSignatures.length} firma(s) asociada(s)', style: const TextStyle(fontSize: 10.5)),
                     );
                   }).toList()),
@@ -349,41 +402,53 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
                 ? const Text('Todavía no hay firmas en esta versión.')
                 : Column(children: declaration.signatures.map((signature) => ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: const CircleAvatar(backgroundColor: Color(0xFFE5F2E9), child: Icon(Icons.verified_user_outlined, color: Color(0xFF3C815A), size: 18)),
+                    leading: const CircleAvatar(backgroundColor: AppPalette.successSoft, child: Icon(Icons.verified_user_outlined, color: AppPalette.success, size: 18)),
                     title: Text(signature.kind == 'declarant' ? 'Profesor: ${signature.name}' : 'Superior jerárquico: ${signature.name}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                     subtitle: Text('${_dateTimeLabel(signature.dateTime)} · Versión ${signature.version}\nID: ${signature.signatureId}\nSHA-256: ${signature.hash}', style: const TextStyle(fontSize: 10, height: 1.5)),
                   )).toList()),
           ),
           const SizedBox(height: 10),
-          const Text('Nota: estas firmas son confirmaciones internas con usuario, fecha, versión e huella. No se presentan como firma digital certificada.', style: TextStyle(fontSize: 10.5, height: 1.45, color: Color(0xFF7B878E))),
+          const Text('Nota: estas firmas son confirmaciones internas con usuario, fecha, versión e huella. No se presentan como firma digital certificada.', style: TextStyle(fontSize: 10.5, height: 1.45, color: AppPalette.muted)),
         ],
       );
 
+  /// Gestiona la operación section Card.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _sectionCard({required String title, required IconData icon, required Widget child}) => Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE0E7ED))),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppPalette.border)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [Icon(icon, size: 19, color: const Color(0xFF176B68)), const SizedBox(width: 8), Text(title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF204656)))]),
+          Row(children: [Icon(icon, size: 19, color: AppPalette.primary), const SizedBox(width: 8), Text(title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppPalette.ink))]),
           const SizedBox(height: 13),
           child,
         ]),
       );
 
+  /// Gestiona la operación detail Field.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _detailField(String label, String value) => SizedBox(
         width: 205,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: const TextStyle(color: Color(0xFF85929A), fontSize: 10)),
+          Text(label, style: const TextStyle(color: AppPalette.muted, fontSize: 10)),
           const SizedBox(height: 3),
-          Text(value.isEmpty ? 'No indicado' : value, style: const TextStyle(color: Color(0xFF304F5F), fontSize: 12, fontWeight: FontWeight.w600)),
+          Text(value.isEmpty ? 'No indicado' : value, style: const TextStyle(color: AppPalette.text, fontSize: 12, fontWeight: FontWeight.w600)),
         ]),
       );
 
+  /// Formatea una fecha y hora para presentarla en la interfaz.
+  /// Interpreta el texto de fecha almacenado en el trámite.
+  /// Devuelve una etiqueta legible para el historial o el detalle.
   String _dateTimeLabel(String value) {
     final date = DateTime.tryParse(value);
     if (date == null) return value.isEmpty ? 'Sin fecha' : value;
     return '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year} ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
   }
 
+  /// Gestiona la operación build Actions.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _buildActions(Declaration declaration, AppUser user) {
     final actions = <Widget>[];
     final isOwner = declaration.ownerUid == user.uid;
@@ -416,6 +481,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     if (isOwner && declaration.state == 'DEVUELTA') {
       actions.add(_action(Icons.edit_document, 'Corregir / nueva versión', () => _newVersion(declaration), primary: true));
     }
+    if (isOwner && _canDeleteDeclaration(declaration)) {
+      actions.add(_action(Icons.delete_outline, 'Eliminar declaración', () => _confirmDeleteDeclaration(declaration)));
+    }
     if (user.role == UserRole.admin && !['FINALIZADA', 'ANULADA'].contains(declaration.state)) {
       actions.add(_action(Icons.block, 'Anular', () => _cancel(declaration)));
     }
@@ -427,10 +495,60 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     return Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: actions);
   }
 
+  /// Comprueba si el usuario puede eliminar el trámite actual.
+  /// Considera la propiedad y los estados en los que la eliminación está permitida.
+  /// Devuelve si la acción debe aparecer habilitada.
+  bool _canDeleteDeclaration(Declaration declaration) => const {
+    'BORRADOR',
+    'VALIDADA',
+    'PENDIENTE_FIRMA_DECLARANTE',
+    'FIRMADA_POR_DECLARANTE',
+    'DEVUELTA',
+  }.contains(declaration.state);
+
+  /// Pide confirmación antes de eliminar una declaración permitida.
+  /// Muestra el alcance de la acción antes de continuar.
+  /// Ejecuta la eliminación solo cuando la persona confirma.
+  Future<void> _confirmDeleteDeclaration(Declaration declaration) async {
+    final confirmed = await _showDialogAndWait<bool>(
+      (dialogContext) => AlertDialog(
+        title: const Text('Eliminar declaración'),
+        content: const Text(
+          'Esta acción eliminará la declaración y su historial del trámite. '
+          'Las reservas temporales asociadas se liberarán. Solo puedes hacerlo '
+          'antes de enviar al superior o cuando la declaración haya sido devuelta. '
+          'No se puede deshacer. ¿Deseas continuar?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Conservar'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('Eliminar definitivamente'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _runAfterClose(
+      () => controller.deleteUnsubmittedDeclaration(declaration),
+      successMessage: 'Declaración eliminada y reservas temporales liberadas.',
+    );
+  }
+
+  /// Gestiona la operación action.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _action(IconData icon, String label, VoidCallback onPressed, {bool primary = false}) => primary
       ? FilledButton.icon(onPressed: _working ? null : onPressed, icon: Icon(icon, size: 17), label: Text(label))
       : OutlinedButton.icon(onPressed: _working ? null : onPressed, icon: Icon(icon, size: 17), label: Text(label));
 
+  /// Gestiona la operación validate.
+  /// Prepara o transforma los valores que necesita la presentación.
+  /// Devuelve el texto, color o dato visual utilizado por la interfaz.
   Future<void> _validate(Declaration declaration) async {
     setState(() => _working = true);
     try {
@@ -439,7 +557,7 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
       await _showDialogAndWait<void>(
         (dialogContext) => AlertDialog(
           title: Row(children: [
-            Icon(result.isValid ? Icons.check_circle_outline : Icons.error_outline, color: result.isValid ? const Color(0xFF34825E) : Colors.redAccent),
+            Icon(result.isValid ? Icons.check_circle_outline : Icons.error_outline, color: result.isValid ? AppPalette.success : AppPalette.danger),
             const SizedBox(width: 9),
             Expanded(child: Text(result.isValid ? 'Validación completada' : 'Se encontraron errores')),
           ]),
@@ -449,19 +567,19 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
               Text('Total semanal declarado: ${result.totalWeeklyHours.toStringAsFixed(1)} horas.'),
               const SizedBox(height: 12),
               if (result.errors.isNotEmpty) ...[
-                const Text('Errores que debe corregir', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.redAccent)),
+                const Text('Errores que debe corregir', style: TextStyle(fontWeight: FontWeight.bold, color: AppPalette.danger)),
                 const SizedBox(height: 6),
-                ...result.errors.map((message) => _bullet(message, const Color(0xFFB43A3A))),
+                ...result.errors.map((message) => _bullet(message, AppPalette.danger)),
               ],
               if (result.warnings.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                const Text('Advertencias de jornada', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF976B11))),
+                const Text('Advertencias de jornada', style: TextStyle(fontWeight: FontWeight.bold, color: AppPalette.warning)),
                 const SizedBox(height: 6),
-                ...result.warnings.map((message) => _bullet(message, const Color(0xFF976B11))),
+                ...result.warnings.map((message) => _bullet(message, AppPalette.warning)),
               ],
               if (result.isValid) ...[
                 const SizedBox(height: 7),
-                const Text('La declaración pasó las reglas bloqueantes. Puede continuar con la firma.', style: TextStyle(color: Color(0xFF357553))),
+                const Text('La declaración pasó las reglas bloqueantes. Puede continuar con la firma.', style: TextStyle(color: AppPalette.success)),
               ],
             ])),
           ),
@@ -477,6 +595,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     }
   }
 
+  /// Gestiona la operación bullet.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _bullet(String message, Color color) => Padding(
         padding: const EdgeInsets.only(bottom: 5),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -486,6 +607,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
         ]),
       );
 
+  /// Solicita la aceptación explícita de la declaración bajo juramento.
+  /// Presenta el texto que la persona declarante debe confirmar.
+  /// Devuelve si la firma puede continuar.
   Future<void> _confirmDeclarantSignature(Declaration declaration) async {
     bool confirmed = false;
     final accepted = await _showDialogAndWait<bool>(
@@ -516,6 +640,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     }
   }
 
+  /// Solicita confirmación antes de que el superior apruebe y firme.
+  /// Explica la acción que realizará sobre la declaración asignada.
+  /// Devuelve si se debe continuar con la firma.
   Future<void> _confirmSupervisorSignature(Declaration declaration) async {
     final accepted = await _showDialogAndWait<bool>(
       (dialogContext) => AlertDialog(
@@ -535,6 +662,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     }
   }
 
+  /// Gestiona la operación return For Correction.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Future<void> _returnForCorrection(Declaration declaration) async {
     final observation = await _showDialogAndWait<String>(
       (dialogContext) => const _TextInputPromptDialog(
@@ -576,6 +706,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     }
   }
 
+  /// Abre el formulario para editar un borrador propio.
+  /// Carga los datos guardados para su modificación.
+  /// Devuelve el borrador actualizado cuando la persona lo guarda.
   Future<void> _editDraft(Declaration declaration) async {
     final route = MaterialPageRoute<Declaration>(
       builder: (_) => DeclarationFormPage(initialDeclaration: declaration, initialUser: controller.user, repository: controller.repository),
@@ -590,6 +723,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     );
   }
 
+  /// Abre el formulario para corregir una declaración devuelta.
+  /// Utiliza los datos de la versión anterior como base.
+  /// Permite guardar una nueva versión sin sustituir las firmas antiguas.
   Future<void> _newVersion(Declaration declaration) async {
     final route = MaterialPageRoute<Declaration>(
       builder: (_) => DeclarationFormPage(initialDeclaration: declaration, initialUser: controller.user, repository: controller.repository),
@@ -604,6 +740,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     );
   }
 
+  /// Gestiona la operación cancel.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Future<void> _cancel(Declaration declaration) async {
     final reason = await _showDialogAndWait<String>(
       (dialogContext) => const _TextInputPromptDialog(
@@ -624,6 +763,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     );
   }
 
+  /// Genera el PDF de la declaración seleccionada.
+  /// Prepara los datos de la versión y las firmas registradas.
+  /// Abre el documento para imprimirlo o guardarlo.
   Future<void> _generatePdf(Declaration declaration, {bool uploadFinal = false}) async {
     await _run(() async {
       final bytes = await _pdfService.generateBytes(declaration);
@@ -643,6 +785,9 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
     });
   }
 
+  /// Gestiona la operación run.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Future<bool> _run(Future<void> Function() action) async {
     if (mounted) setState(() => _working = true);
     try {
@@ -666,7 +811,13 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
   }
 }
 
+/// Solicita un texto breve para una acción del trámite.
+/// Muestra la indicación recibida y valida la respuesta cuando corresponde.
+/// Devuelve el texto o informa que la operación fue cancelada.
 class _TextInputPromptDialog extends StatefulWidget {
+  /// Crea una instancia de _TextInputPromptDialog.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const _TextInputPromptDialog({
     required this.title,
     required this.fieldLabel,
@@ -687,26 +838,41 @@ class _TextInputPromptDialog extends StatefulWidget {
   final int minLines;
   final int maxLines;
 
+  /// Crea el objeto que administra el estado del componente.
+  /// Asocia la pantalla con la clase que controla sus cambios.
+  /// Devuelve la instancia de estado que utilizará Flutter.
   @override
   State<_TextInputPromptDialog> createState() => _TextInputPromptDialogState();
 }
 
+/// Controla el texto ingresado en el diálogo.
+/// Gestiona la validación y las acciones de confirmación o cancelación.
+/// Entrega el resultado al componente que abrió el diálogo.
 class _TextInputPromptDialogState extends State<_TextInputPromptDialog> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   late final TextEditingController _textController;
 
+  /// Inicializa el estado del componente al crearse.
+  /// Prepara los controladores y las consultas que necesita la pantalla.
+  /// Deja el widget listo para cargar y mostrar los datos.
   @override
   void initState() {
     super.initState();
     _textController = TextEditingController();
   }
 
+  /// Libera los recursos utilizados por el componente.
+  /// Cierra controladores y suscripciones que ya no se necesitan.
+  /// Evita mantener recursos activos cuando se abandona la pantalla.
   @override
   void dispose() {
     _textController.dispose();
     super.dispose();
   }
 
+  /// Construye la interfaz visual del componente.
+  /// Organiza los elementos, datos y acciones que corresponden a la pantalla.
+  /// Devuelve los widgets que Flutter presenta a la persona usuaria.
   @override
   Widget build(BuildContext context) => AlertDialog(
         title: Text(widget.title),
@@ -748,25 +914,3 @@ class _TextInputPromptDialogState extends State<_TextInputPromptDialog> {
       );
 }
 
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.state});
-  final String state;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = switch (state) {
-      'BORRADOR' => const Color(0xFF9A782B),
-      'VALIDADA' || 'PENDIENTE_FIRMA_DECLARANTE' => const Color(0xFF3E7597),
-      'FIRMADA_POR_DECLARANTE' || 'PENDIENTE_FIRMA_SUPERIOR' => const Color(0xFF4F6CA5),
-      'DEVUELTA' => const Color(0xFFB55D47),
-      'FIRMADA_POR_SUPERIOR' || 'ENVIADA_A_RRHH' || 'RECIBIDA_RRHH' => const Color(0xFF347D77),
-      'FINALIZADA' => const Color(0xFF3C815A),
-      _ => const Color(0xFF747F87),
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(20)),
-      child: Text(state.replaceAll('_', ' '), style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w800)),
-    );
-  }
-}

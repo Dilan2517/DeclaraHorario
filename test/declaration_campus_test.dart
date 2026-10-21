@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:declarahorario/models/declaration.dart';
 import 'package:declarahorario/services/signature_integrity_service.dart';
+  /// Registra las pruebas del identificador de sede en las declaraciones.
 void main() {
+  /// Registra las pruebas del identificador de sede en las declaraciones.
   Declaration makeDeclaration() => const Declaration(
         id: 'test-1',
         ownerUid: 'user-1',

@@ -12,7 +12,11 @@ Sistema web académico para la captura, validación, firma interna, revisión y 
 - Reglas de traslape, horas finales, intervalo excluido 12:00-13:00 y máximo de 10 horas al día.
 - Flujo de borrador, validación, firma de declarante, firma del superior, devolución y nueva versión, recepción por RR. HH. y finalización.
 - Historial de versiones, firmas internas con huella SHA-256, auditoría y generación de PDF.
-- Administración del período activo y edición de roles/unidades de perfiles existentes en Firebase.
+- Administración de varios períodos académicos, cada uno con nombre, fechas y estado de recepción.
+- Formulario de declaración con selector de ciclo; las fechas de vigencia se toman del período y no son editables por el profesor.
+- Resumen del profesor con horario semanal personal y selector de período; las declaraciones quedan en el apartado Declaraciones.
+- Agenda de aulas filtrada por período; una reserva de un ciclo no bloquea automáticamente el mismo horario de otro ciclo.
+- Retiro de un bloque específico de una reserva, con motivo e historial, sujeto al rol autorizado.
 - Reglas iniciales para Firestore y Cloud Storage, y pruebas de validación.
 
 > **Importante:** el modo local funciona sin proyecto en la nube y guarda sus datos en el almacenamiento del navegador. Para utilizar autenticación y almacenamiento reales se deben crear y configurar recursos en una cuenta propia de Firebase. No se incluyen credenciales reales porque deben pertenecer al propietario del proyecto.
@@ -75,7 +79,9 @@ En modo demostración, el rol se define en el selector de ingreso. El nombre de 
 9. Cuando el superior firma, envíe el trámite a RR. HH.
 10. Ingrese como **Administración / RR. HH.**, registre la recepción y finalice el trámite.
 11. Genere el PDF desde el detalle de la declaración. Con el estado `FINALIZADA`, RR. HH. o el administrador también pueden guardarlo en Cloud Storage cuando Firebase está configurado.
-12. Para probar la gestión del período, ingrese como **Administrador**, abra **Administración** y cambie el nombre o cierre el período. Si el período está cerrado, no se permiten nuevas declaraciones.
+12. Para probar los ciclos, ingrese como **Administrador**, abra **Administración** y use **Nuevo período** para crear cada ciclo con nombre y fechas, por ejemplo `I Ciclo 2026` y `II Ciclo 2026`. Active los períodos en los que se aceptarán nuevos borradores.
+13. Como declarante, compruebe que el formulario permite elegir un período abierto y muestra sus fechas sin permitir editarlas. En Resumen cambie el período del horario personal.
+14. En **Aulas**, seleccione el período en la agenda y compruebe que se muestran las reservas de ese ciclo. Pruebe retirar un solo bloque como administrador/superior/RR. HH. autorizado y compruebe el motivo en el historial.
 
 ## Estructura del proyecto
 
@@ -153,12 +159,14 @@ Antes del despliegue, configure el ID del proyecto Firebase y publique las regla
 - Las reglas de Firestore comprueban que las firmas tengan una huella SHA-256 con formato válido, que la firma del superior use la misma huella de la firma del declarante y que el historial de eventos solo crezca.
 - La aplicación escucha actualizaciones de Firestore en tiempo real cuando Firebase está habilitado.
 - El resumen cambia según el rol autenticado.
-- La administración permite conservar una lista de períodos y seleccionar cuál es el período activo para nuevas declaraciones.
+- La administración conserva varios períodos; cada declaración, solicitud e índice de disponibilidad incluyen el identificador del ciclo para separar horarios.
+- El resumen del profesor muestra un horario semanal personal por período; las tarjetas y listas de trámites están en Declaraciones.
+- Las agendas generales de aulas permiten cambiar de período, y el retiro de bloques actualiza la solicitud y su historial.
 - La pestaña de seguimiento muestra los seis hitos principales del trámite además del historial de actuaciones.
 
 ## Verificación pendiente
 
-El entorno usado para preparar esta revisión no tiene Flutter/Dart ni Firebase Emulator Suite instalados. Por eso las pruebas añadidas en `test/` y las reglas de seguridad no se pudieron ejecutar aquí. Antes de entregar el proyecto, ejecuta `flutter pub get`, `flutter analyze` y `flutter test`, y prueba las reglas con Firebase Emulator Suite. La conexión real a Firebase y el despliegue en Hosting siguen requiriendo credenciales y configuración de tu propio proyecto.
+El entorno usado para preparar esta revisión no tiene Flutter/Dart ni Firebase Emulator Suite instalados. Por eso no se puede afirmar que se hayan ejecutado la compilación, `flutter analyze`, `flutter test` ni las pruebas reales de reglas. Antes de entregar el proyecto, ejecuta `flutter pub get`, `flutter analyze` y `flutter test`, y prueba las reglas con Firebase Emulator Suite. Para la integración de períodos, publica el archivo `firestore.rules` actualizado y sigue `ACTUALIZACION_POR_PERIODOS.md`; después, como administrador, abre Aulas y espera a que termine la migración del índice a `schemaVersion: 4`. La conexión real a Firebase y el despliegue en Hosting siguen requiriendo la configuración de tu proyecto.
 
 ## Arquitectura y responsabilidades
 

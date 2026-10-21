@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:declarahorario/core/email_validation.dart';
 
+  /// Registra las pruebas de validación del correo de acceso.
 void main() {
   group('Validación y normalización del correo de acceso', () {
     test('normaliza espacios externos y mayúsculas', () {

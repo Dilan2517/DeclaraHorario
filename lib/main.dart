@@ -3,13 +3,16 @@ import 'package:flutter/material.dart';
 
 import 'controllers/app_controller.dart';
 import 'core/app_config.dart';
+import 'core/app_theme.dart';
+import 'firebase_options.dart';
 import 'services/auth_service.dart';
 import 'services/declaration_repository.dart';
 import 'views/app_shell.dart';
 import 'views/login_page.dart';
-import 'firebase_options.dart';
 
-/// Inicializa los servicios y arranca la interfaz de DeclaraHorario.
+/// Gestiona la operación main.
+/// Prepara los datos necesarios para completar la operación.
+/// Devuelve el resultado en el formato que requiere el resto del sistema.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (AppConfig.useFirebase) {
@@ -25,49 +28,27 @@ Future<void> main() async {
   runApp(DeclaraHorarioApp(controller: controller));
 }
 
-/// Define el tema general y cambia entre inicio de sesión y panel principal.
+/// Define el widget raíz de la aplicación.
+/// Configura el tema global y el controlador principal.
+/// Inicia la interfaz que contiene las funciones de DeclaraHorario.
 class DeclaraHorarioApp extends StatelessWidget {
+  /// Crea una instancia de DeclaraHorarioApp.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const DeclaraHorarioApp({super.key, required this.controller});
 
   final AppController controller;
 
+  /// Construye la interfaz visual del componente.
+  /// Organiza los elementos, datos y acciones que corresponden a la pantalla.
+  /// Devuelve los widgets que Flutter presenta a la persona usuaria.
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
         animation: controller,
         builder: (context, _) => MaterialApp(
           title: AppConfig.appName,
           debugShowCheckedModeBanner: false,
-          theme: ThemeData(
-            useMaterial3: true,
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFF176B68),
-              primary: const Color(0xFF176B68),
-              secondary: const Color(0xFF2D8790),
-              surface: Colors.white,
-            ),
-            scaffoldBackgroundColor: const Color(0xFFF4F7F9),
-            appBarTheme: const AppBarTheme(
-              centerTitle: false,
-              titleSpacing: 20,
-            ),
-            inputDecorationTheme: const InputDecorationTheme(
-              filled: true,
-              fillColor: Colors.white,
-              contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-            ),
-            filledButtonTheme: FilledButtonThemeData(
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 13),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-            ),
-            outlinedButtonTheme: OutlinedButtonThemeData(
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-            ),
-          ),
+          theme: AppTheme.light,
           home: controller.user == null
               ? LoginPage(controller: controller)
               : AppShell(controller: controller),

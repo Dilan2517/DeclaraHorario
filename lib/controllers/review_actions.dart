@@ -1,15 +1,18 @@
 part of 'app_controller.dart';
 
-/// Acciones agrupadas por responsabilidad: review actions.
+/// Gestiona la revisión y recepción de declaraciones.
+/// Permite devolver, enviar, recibir y finalizar trámites según su estado.
+/// Registra los cambios realizados durante el flujo administrativo.
 mixin ReviewActions on AppControllerBase {
+  /// Devuelve la declaración para corrección con una observación obligatoria.
+  /// Comprueba la asignación del superior y el estado del trámite.
+  /// Registra la devolución y conserva el motivo en el historial.
   Future<void> returnForCorrection(
     Declaration declaration,
     String observation,
   ) async {
     final currentUser = _requireUser();
-    if (currentUser.role != UserRole.supervisor) {
-      throw Exception('Esta acción requiere el rol de superior jerárquico.');
-    }
+    _requireSupervisorScope(declaration, currentUser);
     _requireState(declaration, 'PENDIENTE_FIRMA_SUPERIOR');
     if (observation.trim().isEmpty) {
       throw Exception('Debe indicar el motivo de la devolución.');
@@ -35,11 +38,12 @@ mixin ReviewActions on AppControllerBase {
     await _save(updated);
   }
 
+  /// Envía a Recursos Humanos una declaración firmada por el superior.
+  /// Comprueba que el trámite esté firmado y asignado al superior actual.
+  /// Cambia el estado y registra el envío a recepción administrativa.
   Future<void> sendToHr(Declaration declaration) async {
     final currentUser = _requireUser();
-    if (currentUser.role != UserRole.supervisor) {
-      throw Exception('Solo el superior jerárquico puede remitir a RR. HH.');
-    }
+    _requireSupervisorScope(declaration, currentUser);
     _requireState(declaration, 'FIRMADA_POR_SUPERIOR');
     await _transition(
       declaration,
@@ -50,6 +54,9 @@ mixin ReviewActions on AppControllerBase {
     );
   }
 
+  /// Registra la recepción administrativa de una declaración.
+  /// Comprueba el rol autorizado y que el trámite haya sido enviado.
+  /// Cambia el estado y añade el evento de recepción.
   Future<void> receiveByHr(Declaration declaration) async {
     final currentUser = _requireUser();
     if (currentUser.role != UserRole.hr && currentUser.role != UserRole.admin) {
@@ -65,6 +72,9 @@ mixin ReviewActions on AppControllerBase {
     );
   }
 
+  /// Finaliza una declaración que ya fue recibida por Recursos Humanos.
+  /// Comprueba el rol autorizado y el estado previo del trámite.
+  /// Registra el cierre definitivo de la declaración.
   Future<void> finalizeDeclaration(Declaration declaration) async {
     final currentUser = _requireUser();
     if (currentUser.role != UserRole.hr && currentUser.role != UserRole.admin) {

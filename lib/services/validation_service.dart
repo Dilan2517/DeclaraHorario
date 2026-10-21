@@ -1,7 +1,12 @@
 import '../models/declaration.dart';
 
-/// Resultado de la validación de horarios y jornada.
+/// Representa el resultado de una validación de horarios.
+/// Agrupa errores, advertencias y datos calculados.
+/// Permite decidir si la declaración puede avanzar de estado.
 class ValidationResult {
+  /// Crea una instancia de ValidationResult.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const ValidationResult({
     required this.errors,
     required this.warnings,
@@ -14,10 +19,15 @@ class ValidationResult {
   final Map<String, double> hoursPerDay;
   final double totalWeeklyHours;
 
+  /// Indica si el resultado de validación no contiene errores.
+  /// Consulta la lista de errores generada por el servicio.
+  /// Permite decidir si el trámite puede avanzar a la siguiente etapa.
   bool get isValid => errors.isEmpty;
 }
 
-/// Aplica las reglas de horario definidas para DeclaraHorario.
+/// Aplica las reglas de validación de jornada y horarios.
+/// Detecta traslapes, horas inválidas, descanso y límites diarios.
+/// Devuelve errores y advertencias para orientar la corrección.
 class ValidationService {
   static const List<String> days = [
     'Lunes',
@@ -28,9 +38,12 @@ class ValidationService {
     'Sábado',
   ];
 
-  /// Valida horas, fechas de vigencia, traslapes, descanso y máximos diarios.
+  /// Valida los bloques horarios y calcula errores y advertencias.
+  /// Comprueba intervalos, vigencias, descanso y límites diarios.
+  /// Devuelve el resultado que determina si la declaración puede avanzar.
   ValidationResult validate(List<Appointment> appointments) {
     final errors = <String>[];
+    final jornadaErrors = <String>[];
     final warnings = <String>[];
     final byDay = <String, List<_Interval>>{};
 
@@ -75,6 +88,9 @@ class ValidationService {
           errors.add('El fin (${block.endTime}) debe ser posterior al inicio (${block.startTime}) el ${block.day}.');
           continue;
         }
+        if (start < 7 * 60 || end > 20 * 60) {
+          errors.add('El bloque ${block.startTime}-${block.endTime} del ${block.day} debe estar dentro del horario institucional de 07:00 a 20:00.');
+        }
         // El bloque se rechaza si cualquier parte toca el intervalo excluido.
         if (start < 13 * 60 && end > 12 * 60) {
           errors.add('El bloque ${block.startTime}-${block.endTime} del ${block.day} invade el horario excluido de 12:00 a 13:00.');
@@ -91,7 +107,7 @@ class ValidationService {
 
       final actual = appointmentMinutes / 60;
       if ((actual - appointment.expectedWeeklyHours).abs() > 0.01) {
-        warnings.add('${appointment.workplace}: se declararon ${actual.toStringAsFixed(1)} h y la jornada esperada es ${appointment.expectedWeeklyHours.toStringAsFixed(1)} h semanales.');
+        jornadaErrors.add('${appointment.workplace}: la jornada esperada (${appointment.expectedWeeklyHours.toStringAsFixed(1)} h) debe coincidir con la suma semanal de los bloques (${actual.toStringAsFixed(1)} h).');
       }
     }
 
@@ -134,6 +150,11 @@ class ValidationService {
     }
 
     final hoursPerDay = <String, double>{};
+    // Seis días laborables con un máximo de diez horas implican un máximo semanal de 60 horas.
+    if (totalWeeklyMinutes > 60 * 60) {
+      errors.add('El total semanal supera el máximo posible de 60 horas (10 horas por día de lunes a sábado).');
+    }
+
     for (final day in days) {
       final intervals = byDay[day] ?? const <_Interval>[];
       final candidateDates = <DateTime>{};
@@ -162,6 +183,9 @@ class ValidationService {
       }
     }
 
+    // Las reglas de horario y el máximo diario se informan antes que las diferencias de jornada.
+    errors.addAll(jornadaErrors);
+
     return ValidationResult(
       errors: errors.toSet().toList(),
       warnings: warnings.toSet().toList(),
@@ -170,15 +194,23 @@ class ValidationService {
     );
   }
 
+  /// Gestiona la operación parse Date.
+  /// Valida los parámetros y las condiciones necesarias para realizar la operación.
+  /// Guarda o devuelve el resultado requerido por las demás capas del sistema.
   DateTime? _parseDate(String value) => value.trim().isEmpty ? null : DateTime.tryParse(value);
 
+  /// Comprueba si dos períodos de vigencia se superponen.
+  /// Compara sus fechas iniciales y finales.
+  /// Devuelve si los nombramientos pueden coincidir en el tiempo.
   bool _validityOverlaps(_Interval first, _Interval second) {
     // Fechas vacías o inválidas no deben usarse para ocultar un conflicto.
     if (first.validFrom == null || first.validTo == null || second.validFrom == null || second.validTo == null) return true;
     return !first.validTo!.isBefore(second.validFrom!) && !second.validTo!.isBefore(first.validFrom!);
   }
 
-  /// Convierte una hora en formato HH:mm a minutos desde medianoche.
+  /// Gestiona la operación to Minutes.
+  /// Transforma o compara los valores recibidos con el formato esperado.
+  /// Devuelve el resultado que utilizan las demás operaciones del servicio.
   int? _toMinutes(String value) {
     final parts = value.split(':');
     if (parts.length != 2) return null;
@@ -188,7 +220,9 @@ class ValidationService {
     return hour * 60 + minute;
   }
 
-  /// Convierte minutos desde medianoche a HH:mm.
+  /// Convierte los minutos desde medianoche al formato de hora.
+  /// Separa el valor en horas y minutos.
+  /// Devuelve la hora como texto para mostrar o validar.
   String _fromMinutes(int value) {
     final hour = (value ~/ 60).toString().padLeft(2, '0');
     final minute = (value % 60).toString().padLeft(2, '0');
@@ -196,7 +230,13 @@ class ValidationService {
   }
 }
 
+/// Representa un intervalo de tiempo con su período de vigencia.
+/// Almacena los minutos de inicio y fin y los datos para comparar fechas.
+/// Se utiliza para detectar conflictos entre bloques horarios.
 class _Interval {
+  /// Crea una instancia de _Interval.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const _Interval({required this.start, required this.end, required this.label, required this.validFrom, required this.validTo});
   final int start;
   final int end;

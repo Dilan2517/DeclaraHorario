@@ -1,19 +1,31 @@
 import 'package:flutter/material.dart';
 
 import '../controllers/app_controller.dart';
+import '../core/app_theme.dart';
 import '../core/email_validation.dart';
 import '../models/app_user.dart';
 
-/// Presenta el ingreso al sistema y las cuentas de prueba disponibles.
+/// Presenta la pantalla de inicio de sesión.
+/// Permite ingresar credenciales y muestra los errores de autenticación.
+/// Dirige a la persona usuaria al panel correspondiente a su rol.
 class LoginPage extends StatefulWidget {
+  /// Crea una instancia de LoginPage.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const LoginPage({super.key, required this.controller});
 
   final AppController controller;
 
+  /// Crea el objeto que administra el estado del componente.
+  /// Asocia la pantalla con la clase que controla sus cambios.
+  /// Devuelve la instancia de estado que utilizará Flutter.
   @override
   State<LoginPage> createState() => _LoginPageState();
 }
 
+/// Controla los campos y el envío del inicio de sesión.
+/// Gestiona la validación, la espera y los errores de autenticación.
+/// Actualiza la pantalla según el resultado del acceso.
 class _LoginPageState extends State<LoginPage> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
@@ -21,6 +33,9 @@ class _LoginPageState extends State<LoginPage> {
   UserRole _role = UserRole.declarant;
   bool _obscurePassword = true;
 
+  /// Inicializa el estado del componente al crearse.
+  /// Prepara los controladores y las consultas que necesita la pantalla.
+  /// Deja el widget listo para cargar y mostrar los datos.
   @override
   void initState() {
     super.initState();
@@ -32,6 +47,9 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
+  /// Libera los recursos utilizados por el componente.
+  /// Cierra controladores y suscripciones que ya no se necesitan.
+  /// Evita mantener recursos activos cuando se abandona la pantalla.
   @override
   void dispose() {
     _emailController.dispose();
@@ -39,11 +57,14 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  /// Construye la interfaz visual del componente.
+  /// Organiza los elementos, datos y acciones que corresponden a la pantalla.
+  /// Devuelve los widgets que Flutter presenta a la persona usuaria.
   @override
   Widget build(BuildContext context) {
     final isDemo = widget.controller.isDemo;
     return Scaffold(
-      backgroundColor: const Color(0xFFF3F6F8),
+      backgroundColor: AppPalette.background,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -72,7 +93,7 @@ class _LoginPageState extends State<LoginPage> {
                           padding: const EdgeInsets.all(32),
                           decoration: const BoxDecoration(
                             gradient: LinearGradient(
-                              colors: [Color(0xFF123B53), Color(0xFF176B68)],
+                              colors: [AppPalette.ink, AppPalette.primary],
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
                             ),
@@ -121,27 +142,27 @@ class _LoginPageState extends State<LoginPage> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Text('Bienvenido', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Color(0xFF16394B))),
+                                const Text('Bienvenido', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: AppPalette.ink)),
                                 const SizedBox(height: 7),
-                                Text(isDemo ? 'Ingrese al modo de demostración para explorar el flujo completo.' : 'Ingrese con su cuenta institucional habilitada.', style: const TextStyle(color: Color(0xFF647581), height: 1.5)),
+                                Text(isDemo ? 'Ingrese al modo de demostración para explorar el flujo completo.' : 'Ingrese con su cuenta institucional habilitada.', style: const TextStyle(color: AppPalette.muted, height: 1.5)),
                                 const SizedBox(height: 26),
                                 if (!isDemo) ...[
                                   Container(
                                     width: double.infinity,
                                     padding: const EdgeInsets.all(12),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFF0F7F6),
+                                      color: AppPalette.primarySoft,
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: const Row(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Icon(Icons.info_outline, color: Color(0xFF27645F), size: 18),
+                                        Icon(Icons.info_outline, color: AppPalette.primary, size: 18),
                                         SizedBox(width: 9),
                                         Expanded(
                                           child: Text(
                                             'La sede se obtiene del perfil asignado por la administración. No se elige desde el inicio de sesión.',
-                                            style: TextStyle(color: Color(0xFF27645F), fontSize: 12, height: 1.45),
+                                            style: TextStyle(color: AppPalette.primary, fontSize: 12, height: 1.45),
                                           ),
                                         ),
                                       ],
@@ -150,7 +171,7 @@ class _LoginPageState extends State<LoginPage> {
                                   const SizedBox(height: 15),
                                 ],
                                 if (isDemo) ...[
-                                  const Text('Rol de demostración', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF344D5C))),
+                                  const Text('Rol de demostración', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppPalette.ink)),
                                   const SizedBox(height: 8),
                                   DropdownButtonFormField<UserRole>(
                                     value: _role,
@@ -190,13 +211,13 @@ class _LoginPageState extends State<LoginPage> {
                                   Container(
                                     width: double.infinity,
                                     padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(color: const Color(0xFFF0F7F6), borderRadius: BorderRadius.circular(10)),
-                                    child: const Text('Modo local: contraseña demo123. Los datos se guardan en este navegador.', style: TextStyle(color: Color(0xFF27645F), fontSize: 12, height: 1.45)),
+                                    decoration: BoxDecoration(color: AppPalette.primarySoft, borderRadius: BorderRadius.circular(10)),
+                                    child: const Text('Modo local: contraseña demo123. Los datos se guardan en este navegador.', style: TextStyle(color: AppPalette.primary, fontSize: 12, height: 1.45)),
                                   ),
                                 ],
                                 if (widget.controller.errorMessage != null) ...[
                                   const SizedBox(height: 14),
-                                  Text(widget.controller.errorMessage!, style: const TextStyle(color: Colors.redAccent)),
+                                  Text(widget.controller.errorMessage!, style: const TextStyle(color: AppPalette.danger)),
                                 ],
                                 const SizedBox(height: 22),
                                 SizedBox(
@@ -226,6 +247,9 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
+  /// Gestiona la operación login.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Future<void> _login() async {
     if (!_formKey.currentState!.validate()) return;
     await widget.controller.signIn(
@@ -235,6 +259,9 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
+  /// Gestiona la operación email For.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   String _emailFor(UserRole role) => switch (role) {
         UserRole.declarant => 'declarante@ucr.ac.cr',
         UserRole.supervisor => 'superior@ucr.ac.cr',
@@ -243,11 +270,20 @@ class _LoginPageState extends State<LoginPage> {
       };
 }
 
+/// Muestra una característica de la aplicación con su icono.
+/// Relaciona un símbolo con una descripción breve.
+/// Mantiene consistente la presentación de la pantalla de acceso.
 class _FeatureLine extends StatelessWidget {
+  /// Crea una instancia de _FeatureLine.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const _FeatureLine({required this.icon, required this.text});
   final IconData icon;
   final String text;
 
+  /// Construye la interfaz visual del componente.
+  /// Organiza los elementos, datos y acciones que corresponden a la pantalla.
+  /// Devuelve los widgets que Flutter presenta a la persona usuaria.
   @override
   Widget build(BuildContext context) => Row(children: [
         Icon(icon, size: 19, color: Colors.white70),

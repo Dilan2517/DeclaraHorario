@@ -1,7 +1,12 @@
 part of 'app_controller.dart';
 
-/// Acciones agrupadas por responsabilidad: signature actions.
+/// Gestiona las firmas del profesor y del superior asignado.
+/// Comprueba permisos, estado e integridad antes de firmar o enviar.
+/// Conserva la trazabilidad de las decisiones de firma.
 mixin SignatureActions on AppControllerBase {
+  /// Prepara una declaración validada para la firma del profesor.
+  /// Comprueba que el usuario sea propietario y que el estado sea válido.
+  /// Cambia el trámite al estado pendiente de firma del declarante.
   Future<void> requestDeclarantSignature(Declaration declaration) async {
     final currentUser = _requireUser();
     _requireOwner(declaration, currentUser);
@@ -14,6 +19,9 @@ mixin SignatureActions on AppControllerBase {
     );
   }
 
+  /// Registra la firma bajo juramento del profesor.
+  /// Revalida el contenido y comprueba la integridad de la versión.
+  /// Guarda la firma asociada al contenido que el profesor confirma.
   Future<void> signAsDeclarant(Declaration declaration) async {
     final currentUser = _requireUser();
     _requireOwner(declaration, currentUser);
@@ -43,6 +51,9 @@ mixin SignatureActions on AppControllerBase {
     await _save(updated);
   }
 
+  /// Envía al superior asignado una declaración firmada por el profesor.
+  /// Comprueba la propiedad y el estado de la firma del declarante.
+  /// Registra el envío para revisión jerárquica.
   Future<void> sendToSupervisor(Declaration declaration) async {
     final currentUser = _requireUser();
     _requireOwner(declaration, currentUser);
@@ -56,14 +67,12 @@ mixin SignatureActions on AppControllerBase {
     );
   }
 
+  /// Registra la firma del superior responsable.
+  /// Comprueba asignación, estado e integridad del documento.
+  /// Avanza el trámite a la siguiente etapa del flujo.
   Future<void> signAsSupervisor(Declaration declaration) async {
     final currentUser = _requireUser();
-    if (currentUser.role != UserRole.supervisor) {
-      throw Exception('Esta acción requiere el rol de superior jerárquico.');
-    }
-    if (declaration.supervisorUid != currentUser.uid) {
-      throw Exception('Esta declaración no está asignada a su usuario.');
-    }
+    _requireSupervisorScope(declaration, currentUser);
     _requireState(declaration, 'PENDIENTE_FIRMA_SUPERIOR');
     final validation = validationService.validate(declaration.appointments);
     if (!validation.isValid) {

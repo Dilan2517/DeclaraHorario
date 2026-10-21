@@ -1,23 +1,35 @@
 import 'package:flutter/material.dart';
 
+import '../core/app_theme.dart';
 import '../models/app_user.dart';
 import '../models/declaration.dart';
-import '../services/validation_service.dart';
 import '../services/declaration_repository.dart';
+import '../services/validation_service.dart';
 import '../widgets/app_message.dart';
 
-/// Formulario para crear una declaración o preparar su nueva versión.
+/// Presenta el formulario para crear o corregir una declaración.
+/// Permite seleccionar período, registrar nombramientos y validar horarios.
+/// Entrega al controlador los datos cuando el formulario es válido.
 class DeclarationFormPage extends StatefulWidget {
+  /// Crea una instancia de DeclarationFormPage.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const DeclarationFormPage({super.key, this.initialDeclaration, this.initialUser, this.repository});
 
   final Declaration? initialDeclaration;
   final AppUser? initialUser;
   final DeclarationRepository? repository;
 
+  /// Crea el objeto que administra el estado del componente.
+  /// Asocia la pantalla con la clase que controla sus cambios.
+  /// Devuelve la instancia de estado que utilizará Flutter.
   @override
   State<DeclarationFormPage> createState() => _DeclarationFormPageState();
 }
 
+/// Controla los campos y el flujo del formulario de declaración.
+/// Carga los datos del perfil y el período seleccionado.
+/// Valida los horarios antes de devolver el borrador al controlador.
 class _DeclarationFormPageState extends State<DeclarationFormPage> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
@@ -27,30 +39,159 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
   late final TextEditingController _unitController;
   late final TextEditingController _observationsController;
   late final List<_AppointmentDraft> _appointments;
-  late final Future<List<String>>? _unitsFuture;
   late final Future<List<Map<String, dynamic>>>? _classroomsFuture;
+  late final Future<List<Map<String, dynamic>>>? _periodsFuture;
+  String _selectedPeriodId = '';
+  String _selectedPeriodName = '';
+  Map<String, dynamic>? _selectedPeriod;
 
+  /// Inicializa el estado del componente al crearse.
+  /// Prepara los controladores y las consultas que necesita la pantalla.
+  /// Deja el widget listo para cargar y mostrar los datos.
   @override
   void initState() {
     super.initState();
-    _unitsFuture = widget.repository?.listUnits();
     _classroomsFuture = widget.repository?.listClassrooms(campusId: widget.initialUser?.campusId, activeOnly: true);
+    _periodsFuture = widget.repository?.listPeriods();
     final initial = widget.initialDeclaration;
     _nameController = TextEditingController(text: initial?.ownerName ?? widget.initialUser?.name ?? '');
     _idController = TextEditingController(text: initial?.identification ?? widget.initialUser?.identification ?? '');
     _phoneController = TextEditingController(text: initial?.phone ?? widget.initialUser?.phone ?? '');
     _emailController = TextEditingController(text: initial?.email ?? widget.initialUser?.email ?? '');
     final savedUnit = initial?.unit ?? widget.initialUser?.unit ?? '';
-    _unitController = TextEditingController(
-      text: _isCampusName(savedUnit) ? '' : savedUnit,
-    );
+    _unitController = TextEditingController(text: savedUnit);
     _observationsController =
         TextEditingController(text: initial?.observations ?? '');
     _appointments = initial == null || initial.appointments.isEmpty
         ? [_AppointmentDraft()]
         : initial.appointments.map(_AppointmentDraft.fromModel).toList();
+    if (initial != null) {
+      _selectedPeriodId = initial.periodId;
+      _selectedPeriodName = initial.period;
+    }
+    if (_periodsFuture != null) _loadInitialPeriod();
   }
 
+  /// Gestiona la operación new Appointment Draft.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
+  _AppointmentDraft _newAppointmentDraft() => _AppointmentDraft(
+        validFrom: (_selectedPeriod?['startDate'] ?? '').toString().isNotEmpty
+            ? (_selectedPeriod?['startDate'] ?? '').toString()
+            : null,
+        validTo: (_selectedPeriod?['endDate'] ?? '').toString().isNotEmpty
+            ? (_selectedPeriod?['endDate'] ?? '').toString()
+            : null,
+      );
+
+  /// Carga el período académico inicial del formulario.
+  /// Obtiene sus fechas y prepara los valores del nombramiento.
+  /// Mantiene la vigencia alineada con la configuración administrativa.
+  Future<void> _loadInitialPeriod() async {
+    try {
+      final periods = await _periodsFuture!;
+      if (periods.isEmpty || !mounted) return;
+      Map<String, dynamic>? selected;
+      if (_selectedPeriodId.isNotEmpty) {
+        final matches = periods.where((item) => (item['id'] ?? item['periodId'] ?? '').toString() == _selectedPeriodId);
+        if (matches.isNotEmpty) selected = matches.first;
+      }
+      if (selected == null && _selectedPeriodName.isNotEmpty) {
+        final matches = periods.where((item) => (item['name'] ?? '').toString() == _selectedPeriodName);
+        if (matches.isNotEmpty) selected = matches.first;
+      }
+      if (selected == null) {
+        final open = periods.where((item) => item['active'] == true || item['acceptingDeclarations'] == true).toList();
+        if (open.isNotEmpty) selected = open.first;
+      }
+      if (selected == null && widget.initialDeclaration == null) selected = periods.first;
+      if (selected == null) return;
+      setState(() => _applyPeriod(selected!, updateDates: widget.initialDeclaration == null));
+    } catch (_) {
+      // El selector muestra el error si no puede cargar los períodos.
+    }
+  }
+
+  /// Aplica el período seleccionado a las fechas del nombramiento.
+  /// Utiliza las fechas oficiales configuradas por administración.
+  /// Mantiene la vigencia relacionada con el ciclo académico.
+  void _applyPeriod(Map<String, dynamic> period, {bool updateDates = true}) {
+    _selectedPeriod = period;
+    _selectedPeriodId = (period['id'] ?? period['periodId'] ?? '').toString();
+    _selectedPeriodName = (period['name'] ?? '').toString();
+    if (updateDates) {
+      final start = (period['startDate'] ?? '').toString();
+      final end = (period['endDate'] ?? '').toString();
+      for (final appointment in _appointments) {
+        appointment.validFrom.text = start;
+        appointment.validTo.text = end;
+      }
+    }
+  }
+
+  /// Muestra los períodos disponibles para una declaración nueva.
+  /// Limita la selección a los ciclos configurados para recibir declaraciones.
+  /// Actualiza las fechas del nombramiento según el período elegido.
+  Widget _periodField() {
+    if (widget.repository == null) {
+      return _field(TextEditingController(text: _selectedPeriodName), 'Período académico', required: true);
+    }
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _periodsFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) return const LinearProgressIndicator();
+        if (snapshot.hasError) {
+          return Text('No se pudieron cargar los períodos académicos: ${snapshot.error}', style: const TextStyle(color: Colors.red));
+        }
+        final all = snapshot.data ?? const <Map<String, dynamic>>[];
+        final initial = widget.initialDeclaration;
+        final options = initial == null
+            ? all.where((item) => item['active'] == true || item['acceptingDeclarations'] == true).toList()
+            : all.toList();
+        if (initial != null && !options.any((item) =>
+            (initial.periodId.isNotEmpty && (item['id'] ?? item['periodId'] ?? '').toString() == initial.periodId)
+            || (item['name'] ?? '').toString() == initial.period) && initial.period.isNotEmpty) {
+          options.insert(0, {'id': initial.periodId.isEmpty ? initial.period.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-') : initial.periodId, 'name': initial.period, 'startDate': initial.appointments.isEmpty ? '' : initial.appointments.first.validFrom, 'endDate': initial.appointments.isEmpty ? '' : initial.appointments.first.validTo, 'active': false});
+        }
+        if (options.isEmpty) {
+          return const InputDecorator(
+            decoration: InputDecoration(labelText: 'Período académico', border: OutlineInputBorder(), prefixIcon: Icon(Icons.calendar_month_outlined)),
+            child: Text('No hay períodos abiertos. Solicite al administrador que configure uno.'),
+          );
+        }
+        final selectedId = options.any((item) => (item['id'] ?? item['periodId'] ?? '').toString() == _selectedPeriodId)
+            ? _selectedPeriodId
+            : null;
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          DropdownButtonFormField<String>(
+            value: selectedId,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Período académico', border: OutlineInputBorder(), prefixIcon: Icon(Icons.calendar_month_outlined)),
+            hint: const Text('Seleccione el ciclo académico'),
+            items: options.map((item) {
+              final id = (item['id'] ?? item['periodId'] ?? '').toString();
+              return DropdownMenuItem<String>(value: id, child: Text((item['name'] ?? id).toString()));
+            }).toList(),
+            onChanged: initial != null ? null : (id) {
+              if (id == null) return;
+              final matches = options.where((item) => (item['id'] ?? item['periodId'] ?? '').toString() == id).toList();
+              if (matches.isNotEmpty) setState(() => _applyPeriod(matches.first));
+            },
+            validator: (value) => value == null || value.isEmpty ? 'Seleccione un período académico.' : null,
+          ),
+          const SizedBox(height: 7),
+          const Text(
+            'Las fechas de vigencia se asignan automáticamente según el período académico seleccionado.',
+            style: TextStyle(color: AppPalette.muted, fontSize: 11.5),
+          ),
+        ]);
+      },
+    );
+  }
+
+  /// Libera los recursos utilizados por el componente.
+  /// Cierra controladores y suscripciones que ya no se necesitan.
+  /// Evita mantener recursos activos cuando se abandona la pantalla.
   @override
   void dispose() {
     _nameController.dispose();
@@ -65,12 +206,15 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
     super.dispose();
   }
 
+  /// Construye la interfaz visual del componente.
+  /// Organiza los elementos, datos y acciones que corresponden a la pantalla.
+  /// Devuelve los widgets que Flutter presenta a la persona usuaria.
   @override
   Widget build(BuildContext context) {
     final isVersion = widget.initialDeclaration?.state == 'DEVUELTA';
     final isEditingDraft = widget.initialDeclaration?.state == 'BORRADOR';
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FA),
+      backgroundColor: AppPalette.background,
       appBar: AppBar(
         title: Text(isVersion ? 'Crear nueva versión' : isEditingDraft ? 'Editar borrador' : 'Nueva declaración'),
         backgroundColor: Colors.white,
@@ -86,23 +230,24 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
                 _intro(isVersion, isEditingDraft),
                 const SizedBox(height: 18),
                 _section(
+                  title: 'Período académico',
+                  subtitle: 'Seleccione un ciclo habilitado por administración. Las fechas se asignan automáticamente.',
+                  child: _periodField(),
+                ),
+                const SizedBox(height: 16),
+                _section(
                   title: '1. Datos del profesor',
-                  subtitle: 'Revise que la información de contacto esté correcta.',
+                  subtitle: 'Los datos personales, la sede y la unidad son de solo lectura. Administración mantiene esta información en su perfil.',
                   child: Column(
                     children: [
-                      _field(_nameController, 'Nombre completo', required: true),
+                      _profileField(_nameController, 'Nombre completo'),
                       const SizedBox(height: 12),
-                      _field(_idController, 'Identificación', required: true),
+                      _profileField(_idController, 'Identificación'),
                       const SizedBox(height: 12),
                       LayoutBuilder(builder: (context, constraints) {
                         final wide = constraints.maxWidth > 580;
-                        final phone = _field(_phoneController, 'Teléfono', required: true);
-                        final email = _field(
-                          _emailController,
-                          'Correo electrónico',
-                          required: true,
-                          keyboardType: TextInputType.emailAddress,
-                        );
+                        final phone = _profileField(_phoneController, 'Teléfono');
+                        final email = _profileField(_emailController, 'Correo electrónico');
                         if (!wide) {
                           return Column(children: [phone, const SizedBox(height: 12), email]);
                         }
@@ -120,13 +265,13 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
                             border: OutlineInputBorder(),
                             prefixIcon: Icon(Icons.location_on_outlined),
                             filled: true,
-                            fillColor: Color(0xFFF2F6F8),
+                            fillColor: AppPalette.surfaceAlt,
                           ),
                           child: Text(widget.initialUser!.campusName),
                         ),
                       ],
                       const SizedBox(height: 12),
-                      _unitField(),
+                      _profileField(_unitController, 'Unidad académica o administrativa'),
                     ],
                   ),
                 ),
@@ -138,7 +283,7 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: OutlinedButton.icon(
-                    onPressed: () => setState(() => _appointments.add(_AppointmentDraft())),
+                    onPressed: () => setState(() => _appointments.add(_newAppointmentDraft())),
                     icon: const Icon(Icons.add),
                     label: const Text('Agregar otro nombramiento o institución'),
                   ),
@@ -184,80 +329,14 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
     );
   }
 
-  Widget _unitField() {
-    final dataRepository = widget.repository;
-    if (dataRepository == null) {
-      return _field(_unitController, 'Unidad académica o administrativa', required: true);
-    }
-    return FutureBuilder<List<String>>(
-      future: _unitsFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const LinearProgressIndicator();
-        }
-        if (snapshot.hasError) {
-          return _field(_unitController, 'Unidad académica o administrativa', required: true);
-        }
-        final units = _uniqueUnitOptions([
-          ...(snapshot.data ?? const <String>[]),
-          if (_unitController.text.trim().isNotEmpty) _unitController.text.trim(),
-        ]);
-        // Las sedes se toman del perfil; no deben aparecer como unidades.
-        if (units.isEmpty) {
-          return _field(_unitController, 'Unidad académica o administrativa', required: true);
-        }
-        final selected = units.contains(_unitController.text) ? _unitController.text : null;
-        return DropdownButtonFormField<String>(
-          value: selected,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Unidad académica o administrativa', border: OutlineInputBorder(), prefixIcon: Icon(Icons.account_balance_outlined)),
-          hint: const Text('Seleccione una unidad'),
-          items: units.map((unit) => DropdownMenuItem(value: unit, child: Text(unit))).toList(),
-          validator: (value) {
-            if (value == null || value.trim().isEmpty) return 'Seleccione una unidad.';
-            if (_isCampusName(value)) return 'La sede ya está asignada a su perfil; indique la unidad correspondiente.';
-            return null;
-          },
-          onChanged: (value) { if (value != null) setState(() => _unitController.text = value); },
-        );
-      },
-    );
-  }
-
-  /// Devuelve opciones sin sedes ni duplicados por tildes o mayúsculas.
-  List<String> _uniqueUnitOptions(Iterable<String> values) {
-    final unique = <String, String>{};
-    for (final raw in values) {
-      final value = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
-      if (value.isEmpty || _isCampusName(value)) continue;
-      unique.putIfAbsent(_unitKey(value), () => value);
-    }
-    final result = unique.values.toList()..sort();
-    return result;
-  }
-
-  /// Normaliza nombres de unidad para detectar entradas equivalentes.
-  String _unitKey(String value) => value.trim().toLowerCase()
-      .replaceAll('á', 'a').replaceAll('é', 'e').replaceAll('í', 'i')
-      .replaceAll('ó', 'o').replaceAll('ú', 'u').replaceAll('ü', 'u')
-      .replaceAll(RegExp(r'\s+'), ' ');
-
-  /// Identifica nombres de sedes para evitar mezclarlos con unidades académicas.
-  bool _isCampusName(String value) {
-    final normalized = value.trim().toLowerCase()
-        .replaceAll('á', 'a')
-        .replaceAll('é', 'e')
-        .replaceAll('í', 'i')
-        .replaceAll('ó', 'o')
-        .replaceAll('ú', 'u');
-    return normalized == 'sede del sur' || normalized == 'sede del pacifico';
-  }
-
+  /// Construye el encabezado informativo de una pantalla o formulario.
+  /// Presenta el título y la explicación correspondiente al contexto.
+  /// Orienta a la persona usuaria antes de completar las acciones.
   Widget _intro(bool isVersion, bool isEditingDraft) => Container(
         padding: const EdgeInsets.all(22),
         decoration: BoxDecoration(
           gradient: const LinearGradient(
-            colors: [Color(0xFF123B53), Color(0xFF166B69)],
+            colors: [AppPalette.ink, AppPalette.primaryDark],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -286,23 +365,48 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
         ]),
       );
 
+  /// Agrupa un contenido bajo un título y una descripción.
+  /// Aplica el estilo común utilizado para las secciones del formulario.
+  /// Devuelve un bloque visual coherente con el diseño de la aplicación.
   Widget _section({required String title, required String subtitle, required Widget child}) =>
       Container(
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: AppPalette.surface,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFE0E7ED)),
+          border: Border.all(color: AppPalette.border),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF18394B))),
+          Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppPalette.ink)),
           const SizedBox(height: 4),
-          Text(subtitle, style: const TextStyle(color: Color(0xFF667784), fontSize: 12.5)),
+          Text(subtitle, style: const TextStyle(color: AppPalette.muted, fontSize: 12.5)),
           const SizedBox(height: 16),
           child,
         ]),
       );
 
+  /// Muestra un dato del perfil en un campo de solo lectura.
+  /// Evita modificar desde la declaración los datos administrados en el perfil.
+  /// Mantiene la información personal vinculada al usuario autenticado.
+  Widget _profileField(TextEditingController controller, String label) => TextFormField(
+        controller: controller,
+        readOnly: true,
+        enableInteractiveSelection: false,
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+          filled: true,
+          fillColor: AppPalette.surfaceAlt,
+          suffixIcon: const Icon(Icons.lock_outline, size: 18),
+        ),
+        validator: (value) => value == null || value.trim().isEmpty
+            ? 'Falta $label en su perfil. Solicite a Administración que lo complete antes de continuar.'
+            : null,
+      );
+
+  /// Construye un campo de formulario con su etiqueta y validación.
+  /// Aplica las reglas necesarias para el dato solicitado.
+  /// Devuelve el control que se utiliza para capturar información.
   Widget _field(
     TextEditingController controller,
     String label, {
@@ -316,25 +420,25 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
           if (required && (value == null || value.trim().isEmpty)) {
             return 'Este campo es obligatorio.';
           }
-          if (label == 'Correo electrónico' && value != null && value.isNotEmpty && !value.contains('@')) {
-            return 'Digite un correo válido.';
+          if (label == 'Identificación' && value != null && value.isNotEmpty && !RegExp(r'^\d+$').hasMatch(value.trim())) {
+            return 'La identificación debe contener únicamente números.';
           }
-          if (label == 'Unidad académica o administrativa' && value != null && _isCampusName(value)) {
-            return 'La sede se asigna a su perfil; indique la unidad académica o administrativa.';
+          if (label == 'Teléfono' && value != null && value.isNotEmpty && !RegExp(r'^\d{8}$').hasMatch(value.trim())) {
+            return 'Digite un teléfono costarricense de 8 dígitos.';
+          }
+          if (label == 'Correo electrónico' && value != null && value.isNotEmpty && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value.trim())) {
+            return 'Digite un correo electrónico válido.';
           }
           return null;
         },
       );
 
-  /// Permite seleccionar un aula del catálogo para no escribir nombres manualmente.
-  /// Los nombramientos externos siguen permitiendo escribir la institución.
+  /// Permite seleccionar un aula del catálogo disponible.
+  /// Muestra las opciones autorizadas para la sede del profesor.
+  /// Asocia el identificador del aula al nombramiento.
   Widget _workplaceField(_AppointmentDraft draft) {
-    if (draft.isExternal || widget.repository == null) {
-      return _field(
-        draft.workplace,
-        draft.isExternal ? 'Nombre de la institución externa' : 'Aula o lugar de trabajo',
-        required: true,
-      );
+    if (widget.repository == null) {
+      return _field(draft.workplace, 'Aula o lugar de trabajo', required: true);
     }
     return FutureBuilder<List<Map<String, dynamic>>>(
       future: _classroomsFuture,
@@ -343,9 +447,12 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
           return const LinearProgressIndicator();
         }
         if (snapshot.hasError) {
-          return const InputDecorator(
-            decoration: InputDecoration(labelText: 'Aula', border: OutlineInputBorder()),
-            child: Text('No se pudieron cargar las aulas.'),
+          return InputDecorator(
+            decoration: const InputDecoration(labelText: 'Aula', border: OutlineInputBorder()),
+            child: Text(
+              'No se pudieron cargar las aulas.\n${snapshot.error}',
+              style: const TextStyle(color: AppPalette.danger),
+            ),
           );
         }
         final rooms = snapshot.data ?? const <Map<String, dynamic>>[];
@@ -355,7 +462,7 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
         final matchedRoom = byId.isNotEmpty ? byId.first : (byName.isNotEmpty ? byName.first : null);
         final selectedValue = matchedRoom != null
             ? (matchedRoom['id'] ?? '').toString()
-            : (currentName.isNotEmpty ? '__legacy_classroom__' : null);
+            : null;
         if (matchedRoom != null) {
           // Asocia los borradores anteriores al aula correspondiente del catálogo.
           draft.classroomId = (matchedRoom['id'] ?? '').toString();
@@ -369,7 +476,7 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
           value: selectedValue,
           isExpanded: true,
           decoration: const InputDecoration(
-            labelText: 'Aula o lugar de trabajo',
+            labelText: 'Aula',
             border: OutlineInputBorder(),
             prefixIcon: Icon(Icons.meeting_room_outlined),
           ),
@@ -379,21 +486,15 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
               value: (room['id'] ?? '').toString(),
               child: Text((room['name'] ?? '').toString()),
             )),
-            if (matchedRoom == null && currentName.isNotEmpty)
-              DropdownMenuItem<String>(value: '__legacy_classroom__', child: Text(currentName)),
           ],
           validator: (value) => value == null || value.trim().isEmpty ? 'Seleccione un aula del catálogo.' : null,
           onChanged: (value) {
             if (value == null) return;
             setState(() {
-              if (value == '__legacy_classroom__') {
-                draft.classroomId = '';
-              } else {
-                final selectedRooms = rooms.where((room) => (room['id'] ?? '').toString() == value).toList();
-                if (selectedRooms.isNotEmpty) {
-                  draft.classroomId = value;
-                  draft.workplace.text = (selectedRooms.first['name'] ?? '').toString();
-                }
+              final selectedRooms = rooms.where((room) => (room['id'] ?? '').toString() == value).toList();
+              if (selectedRooms.isNotEmpty) {
+                draft.classroomId = value;
+                draft.workplace.text = (selectedRooms.first['name'] ?? '').toString();
               }
             });
           },
@@ -402,12 +503,15 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
     );
   }
 
+  /// Construye la sección visual de un nombramiento.
+  /// Agrupa cargo, lugar, jornada, vigencia y bloques horarios.
+  /// Permite editar los datos permitidos antes de guardar la declaración.
   Widget _appointmentCard(int index, _AppointmentDraft draft) => Container(
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFE0E7ED)),
+          border: Border.all(color: AppPalette.border),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
@@ -415,14 +519,14 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
               width: 32,
               height: 32,
               alignment: Alignment.center,
-              decoration: const BoxDecoration(color: Color(0xFFE5F3F1), shape: BoxShape.circle),
-              child: Text('${index + 1}', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF176B68))),
+              decoration: const BoxDecoration(color: AppPalette.primarySoft, shape: BoxShape.circle),
+              child: Text('${index + 1}', style: const TextStyle(fontWeight: FontWeight.bold, color: AppPalette.primary)),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                '2.${index + 1} ${draft.isExternal ? 'Otra institución' : 'Nombramiento'}',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF18394B)),
+                '2.${index + 1} Nombramiento',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppPalette.ink),
               ),
             ),
             if (_appointments.length > 1)
@@ -431,21 +535,9 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
                 onPressed: () => setState(() {
                   _appointments.removeAt(index).dispose();
                 }),
-                icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                icon: const Icon(Icons.delete_outline, color: AppPalette.danger),
               ),
           ]),
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            value: draft.isExternal,
-            onChanged: (value) => setState(() {
-              draft.isExternal = value ?? false;
-              draft.classroomId = '';
-              draft.workplace.clear();
-            }),
-            title: const Text('Este horario corresponde a otra institución'),
-            subtitle: const Text('Se tomará en cuenta para detectar conflictos entre trabajos.'),
-            controlAffinity: ListTileControlAffinity.leading,
-          ),
           const SizedBox(height: 8),
           LayoutBuilder(builder: (context, constraints) {
             final wide = constraints.maxWidth > 600;
@@ -455,26 +547,16 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
             return Row(children: [Expanded(child: workplace), const SizedBox(width: 12), Expanded(child: position)]);
           }),
           const SizedBox(height: 12),
-          LayoutBuilder(builder: (context, constraints) {
-            final wide = constraints.maxWidth > 600;
-            final hours = _field(draft.expectedHours, 'Jornada esperada (horas/semana)', required: true, keyboardType: const TextInputType.numberWithOptions(decimal: true));
-            final from = _dateField(draft.validFrom, 'Fecha de inicio');
-            final to = _dateField(draft.validTo, 'Fecha de finalización');
-            if (!wide) {
-              return Column(children: [hours, const SizedBox(height: 12), from, const SizedBox(height: 12), to]);
-            }
-            return Row(children: [
-              Expanded(flex: 2, child: hours),
-              const SizedBox(width: 10),
-              Expanded(child: from),
-              const SizedBox(width: 10),
-              Expanded(child: to),
-            ]);
-          }),
+          _field(
+            draft.expectedHours,
+            'Jornada esperada (horas/semana)',
+            required: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          ),
           const SizedBox(height: 18),
           const Divider(),
           Row(children: [
-            const Icon(Icons.schedule, size: 20, color: Color(0xFF176B68)),
+            const Icon(Icons.schedule, size: 20, color: AppPalette.primary),
             const SizedBox(width: 8),
             const Expanded(child: Text('Bloques horarios', style: TextStyle(fontWeight: FontWeight.w700))),
             TextButton.icon(
@@ -488,6 +570,9 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
         ]),
       );
 
+  /// Gestiona la operación date Field.
+  /// Prepara o transforma los valores que necesita la presentación.
+  /// Devuelve el texto, color o dato visual utilizado por la interfaz.
   Widget _dateField(TextEditingController controller, String label) => TextFormField(
         controller: controller,
         readOnly: true,
@@ -508,15 +593,18 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
         validator: (value) => value == null || value.isEmpty ? 'Seleccione la fecha.' : null,
       );
 
+  /// Muestra los controles para configurar un bloque horario.
+  /// Permite seleccionar el día y las horas del intervalo.
+  /// Entrega los valores que se validan al guardar el formulario.
   Widget _blockRow(int appointmentIndex, _AppointmentDraft appointment, int blockIndex, _BlockDraft block) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 9),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: const Color(0xFFF7F9FB),
+            color: AppPalette.surfaceAlt,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFE3E9EE)),
+            border: Border.all(color: AppPalette.border),
           ),
           child: Wrap(
             spacing: 10,
@@ -546,13 +634,16 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
                 IconButton(
                   tooltip: 'Quitar bloque',
                   onPressed: () => setState(() => appointment.blocks.removeAt(blockIndex)),
-                  icon: const Icon(Icons.close, color: Colors.redAccent),
+                  icon: const Icon(Icons.close, color: AppPalette.danger),
                 ),
             ],
           ),
         ),
       );
 
+  /// Permite elegir la hora inicial o final de un bloque.
+  /// Abre el selector de hora y conserva la opción seleccionada.
+  /// Actualiza el intervalo que se utilizará en la validación.
   Widget _timePicker(int appointmentIndex, int blockIndex, TimeOfDay time, String label) => SizedBox(
         width: 125,
         child: OutlinedButton.icon(
@@ -574,8 +665,10 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
         ),
       );
 
-  /// Valida los campos y devuelve el borrador para que el controlador lo guarde.
-  void _saveDraft() {
+  /// Valida el formulario y prepara el borrador para guardar.
+  /// Comprueba los campos obligatorios y las reglas de horario.
+  /// Devuelve la declaración al controlador cuando no hay errores bloqueantes.
+  Future<void> _saveDraft() async {
     if (!_formKey.currentState!.validate()) return;
     final appointments = <Appointment>[];
     for (final draft in _appointments) {
@@ -588,22 +681,58 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
         _showMessage('Cada nombramiento debe tener al menos un bloque horario.', isError: true);
         return;
       }
-      appointments.add(Appointment(
+
+      final appointment = Appointment(
         workplace: draft.workplace.text.trim(),
         position: draft.position.text.trim(),
         expectedWeeklyHours: expectedHours,
         validFrom: draft.validFrom.text,
         validTo: draft.validTo.text,
-        isExternal: draft.isExternal,
-        classroomId: draft.isExternal ? '' : draft.classroomId,
+        isExternal: false,
+        classroomId: draft.classroomId,
         blocks: draft.blocks.map((block) => ScheduleBlock(
           day: block.day,
           startTime: _formatTime(block.start),
           endTime: _formatTime(block.end),
           institution: block.institution.trim(),
         )).toList(),
-      ));
+      );
+
+      appointments.add(appointment);
     }
+
+    final validation = ValidationService().validate(appointments);
+    if (!validation.isValid) {
+      var message = validation.errors.first;
+      for (final error in validation.errors) {
+        if (error.contains('máximo de 10 horas')) {
+          message = error;
+          break;
+        }
+      }
+      _showMessage(message, isError: true);
+      return;
+    }
+
+    final repository = widget.repository;
+    if (repository != null) {
+      try {
+        await repository.validateClassroomAvailability(
+          appointments: appointments,
+          campusId: widget.initialUser?.campusId ?? widget.initialDeclaration?.campusId ?? '',
+          ownerUid: widget.initialUser?.uid ?? widget.initialDeclaration?.ownerUid ?? '',
+          declarationId: widget.initialDeclaration?.id ?? '',
+          periodId: _selectedPeriodId,
+          periodName: _selectedPeriodName,
+        );
+      } catch (error) {
+        if (!mounted) return;
+        _showMessage(error.toString().replaceFirst('Exception: ', ''), isError: true);
+        return;
+      }
+    }
+
+    if (!mounted) return;
     Navigator.of(context).pop(Declaration(
       id: widget.initialDeclaration?.id ?? 'draft',
       ownerUid: widget.initialDeclaration?.ownerUid ?? '',
@@ -612,7 +741,8 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
       phone: _phoneController.text.trim(),
       email: _emailController.text.trim(),
       unit: _unitController.text.trim(),
-      period: widget.initialDeclaration?.period ?? '',
+      period: _selectedPeriodName.isNotEmpty ? _selectedPeriodName : (widget.initialDeclaration?.period ?? ''),
+      periodId: _selectedPeriodId.isNotEmpty ? _selectedPeriodId : (widget.initialDeclaration?.periodId ?? ''),
       state: 'BORRADOR',
       version: widget.initialDeclaration?.version ?? 1,
       createdAt: widget.initialDeclaration?.createdAt ?? '',
@@ -628,25 +758,39 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
     ));
   }
 
+  /// Muestra un mensaje temporal sobre el resultado de una acción.
+  /// Distingue los avisos informativos de los errores.
+  /// Permite comunicar lo ocurrido sin modificar el contenido del trámite.
   void _showMessage(String value, {bool isError = false}) {
     AppMessage.show(context, value, isError: isError);
   }
 
+  /// Convierte una fecha en el formato año-mes-día.
+  /// Completa con ceros los meses y días de un solo dígito.
+  /// Devuelve el texto usado en los campos de vigencia.
   String _dateString(DateTime value) =>
       '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
 
+  /// Formatea una hora con dos dígitos para horas y minutos.
+  /// Mantiene una representación uniforme de los bloques horarios.
+  /// Devuelve el texto que se muestra y se guarda en la declaración.
   String _formatTime(TimeOfDay time) =>
       '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
 }
 
+/// Mantiene los valores editables de un nombramiento en el formulario.
+/// Agrupa lugar, cargo, jornada, vigencia y bloques temporales.
+/// Permite convertir los campos de entrada al modelo de la declaración.
 class _AppointmentDraft {
+  /// Crea una instancia de _AppointmentDraft.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   _AppointmentDraft({
     String workplace = '',
     String position = '',
     String expectedHours = '3',
     String? validFrom,
     String? validTo,
-    bool isExternal = false,
     String classroomId = '',
     List<_BlockDraft>? blocks,
   })  : workplace = TextEditingController(text: workplace),
@@ -654,7 +798,6 @@ class _AppointmentDraft {
         expectedHours = TextEditingController(text: expectedHours),
         validFrom = TextEditingController(text: validFrom ?? _today()),
         validTo = TextEditingController(text: validTo ?? _nextYear()),
-        isExternal = isExternal,
         classroomId = classroomId,
         blocks = blocks ?? [_BlockDraft()];
 
@@ -663,23 +806,25 @@ class _AppointmentDraft {
   final TextEditingController expectedHours;
   final TextEditingController validFrom;
   final TextEditingController validTo;
-  bool isExternal;
   String classroomId;
   final List<_BlockDraft> blocks;
 
-  /// Crea los campos editables a partir de un nombramiento existente.
+  /// Crea un borrador de edición a partir de un modelo existente.
+  /// Copia los datos guardados en los controles del formulario.
+  /// Permite modificar el contenido conservando sus valores iniciales.
   factory _AppointmentDraft.fromModel(Appointment appointment) => _AppointmentDraft(
         workplace: appointment.workplace,
         position: appointment.position,
         expectedHours: appointment.expectedWeeklyHours.toString(),
         validFrom: appointment.validFrom,
         validTo: appointment.validTo,
-        isExternal: appointment.isExternal,
         classroomId: appointment.classroomId,
         blocks: appointment.blocks.map(_BlockDraft.fromModel).toList(),
       );
 
-  /// Libera los recursos de los campos de texto.
+  /// Libera los recursos utilizados por el componente.
+  /// Cierra controladores y suscripciones que ya no se necesitan.
+  /// Evita mantener recursos activos cuando se abandona la pantalla.
   void dispose() {
     workplace.dispose();
     position.dispose();
@@ -688,11 +833,17 @@ class _AppointmentDraft {
     validTo.dispose();
   }
 
+  /// Obtiene la fecha actual con el formato usado por el formulario.
+  /// Extrae año, mes y día del reloj del dispositivo.
+  /// Devuelve la fecha inicial predeterminada cuando corresponde.
   static String _today() {
     final value = DateTime.now();
     return '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
   }
 
+  /// Calcula una fecha equivalente para el año siguiente.
+  /// Conserva el mes y el día actuales en el formato requerido.
+  /// Devuelve la fecha predeterminada de finalización.
   static String _nextYear() {
     final value = DateTime.now();
     final year = value.year + 1;
@@ -700,7 +851,13 @@ class _AppointmentDraft {
   }
 }
 
+/// Mantiene los datos editables de un bloque horario.
+/// Representa el día, las horas y la institución asociada.
+/// Permite crear o editar intervalos antes de guardarlos.
 class _BlockDraft {
+  /// Crea una instancia de _BlockDraft.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   _BlockDraft({this.day = 'Lunes', this.start = const TimeOfDay(hour: 8, minute: 0), this.end = const TimeOfDay(hour: 11, minute: 0), this.institution = ''});
 
   String day;
@@ -708,7 +865,9 @@ class _BlockDraft {
   TimeOfDay end;
   String institution;
 
-  /// Crea los campos de edición a partir de un bloque guardado.
+  /// Crea un borrador de edición a partir de un modelo existente.
+  /// Copia los datos guardados en los controles del formulario.
+  /// Permite modificar el contenido conservando sus valores iniciales.
   factory _BlockDraft.fromModel(ScheduleBlock block) => _BlockDraft(
         day: block.day,
         start: _parseTime(block.startTime),
@@ -716,6 +875,9 @@ class _BlockDraft {
         institution: block.institution,
       );
 
+  /// Convierte el texto de una hora en un valor de hora seleccionable.
+  /// Comprueba el formato y utiliza valores seguros cuando no es válido.
+  /// Devuelve el dato utilizado por el formulario.
   static TimeOfDay _parseTime(String value) {
     final parts = value.split(':');
     if (parts.length != 2) return const TimeOfDay(hour: 8, minute: 0);
@@ -726,24 +888,33 @@ class _BlockDraft {
   }
 }
 
+/// Muestra las reglas principales que debe cumplir un horario.
+/// Recuerda los límites institucionales y la validación de jornada.
+/// Ayuda a prevenir errores durante la captura de datos.
 class _RuleNotice extends StatelessWidget {
+  /// Crea una instancia de _RuleNotice.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const _RuleNotice();
 
+  /// Construye la interfaz visual del componente.
+  /// Organiza los elementos, datos y acciones que corresponden a la pantalla.
+  /// Devuelve los widgets que Flutter presenta a la persona usuaria.
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(15),
         decoration: BoxDecoration(
-          color: const Color(0xFFFFF8E6),
-          border: Border.all(color: const Color(0xFFF1D99D)),
+          color: AppPalette.warningSoft,
+          border: Border.all(color: AppPalette.warningSoft),
           borderRadius: BorderRadius.circular(12),
         ),
         child: const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(Icons.info_outline, color: Color(0xFF8C6500)),
+          Icon(Icons.info_outline, color: AppPalette.warning),
           SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Reglas automáticas: no se permiten traslapes; ningún bloque puede invadir de 12:00 a 13:00; el máximo declarado por día es de 10 horas. La comparación con la jornada esperada aparece como advertencia.',
-              style: TextStyle(color: Color(0xFF624A0A), height: 1.4),
+              'Reglas automáticas: los bloques deben estar entre 07:00 y 20:00, no pueden traslaparse ni invadir el descanso de 12:00 a 13:00, y el máximo declarado por día es de 10 horas. La jornada esperada debe coincidir con la suma semanal de los bloques. Al admitir de lunes a sábado, el límite diario implica un máximo teórico de 60 horas semanales.',
+              style: TextStyle(color: AppPalette.warning, height: 1.4),
             ),
           ),
         ]),

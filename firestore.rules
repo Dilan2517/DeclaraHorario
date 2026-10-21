@@ -10,11 +10,160 @@ service cloud.firestore {
     }
 
     function hasRole(roleName) {
-      return signedIn() && userProfile().active == true && userProfile().role == roleName;
+      return signedIn() && userProfile().active == true && (
+        userProfile().role == roleName
+        || (roleName == 'declarant' && userProfile().role == 'declarante')
+        || (roleName == 'hr' && userProfile().role == 'rrhh')
+        || (roleName == 'admin' && userProfile().role == 'administrator')
+      );
     }
 
     function isHrOrAdmin() {
       return hasRole('hr') || hasRole('admin');
+    }
+
+    function lockHasValidReservation(classroomId) {
+      let availabilityData = getAfter(/databases/$(database)/documents/classroomAvailability/$(request.resource.data.lastRequestId)).data;
+      let declarationData = getAfter(/databases/$(database)/documents/declarations/$(availabilityData.declarationId)).data;
+      return availabilityData.requestId == request.resource.data.lastRequestId
+        && availabilityData.classroomId == classroomId
+        && availabilityData.campusId == userProfile().campusId
+        && availabilityData.status in ['PENDIENTE', 'APROBADA', 'LIBERADA']
+        && declarationData.ownerUid == request.auth.uid
+        && declarationData.campusId == userProfile().campusId
+        && declarationData.state in ['BORRADOR', 'VALIDADA', 'PENDIENTE_FIRMA_DECLARANTE', 'FIRMADA_POR_DECLARANTE', 'PENDIENTE_FIRMA_SUPERIOR', 'FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH', 'RECIBIDA_RRHH', 'FINALIZADA', 'DEVUELTA', 'ANULADA'];
+    }
+
+    function canReleaseOwnDraftLock(classroomId) {
+      let availabilityData = getAfter(/databases/$(database)/documents/classroomAvailability/$(request.resource.data.lastRequestId)).data;
+      let declarationData = get(/databases/$(database)/documents/declarations/$(availabilityData.declarationId)).data;
+      return hasRole('declarant')
+        && request.resource.data.lastRequestId is string
+        && availabilityData.requestId == request.resource.data.lastRequestId
+        && availabilityData.reservationType == 'DRAFT'
+        && availabilityData.status == 'LIBERADA'
+        && availabilityData.classroomId == classroomId
+        && availabilityData.campusId == userProfile().campusId
+        && declarationData.ownerUid == request.auth.uid
+        && declarationData.campusId == userProfile().campusId
+        && declarationData.state in ['BORRADOR', 'VALIDADA', 'PENDIENTE_FIRMA_DECLARANTE', 'FIRMADA_POR_DECLARANTE', 'DEVUELTA'];
+    }
+
+    function canManageClassroomRequest(requestId) {
+      let classroomRequest = getAfter(/databases/$(database)/documents/classroomRequests/$(requestId)).data;
+      return hasRole('admin')
+        || (hasRole('supervisor') && classroomRequest.supervisorUid == request.auth.uid)
+        || (hasRole('hr') && classroomRequest.campusId == userProfile().campusId);
+    }
+
+    function draftAvailabilityMatches(availabilityId) {
+      let declarationData = getAfter(/databases/$(database)/documents/declarations/$(request.resource.data.declarationId)).data;
+      let roomData = get(/databases/$(database)/documents/classrooms/$(request.resource.data.classroomId)).data;
+      return request.resource.data.requestId == availabilityId
+        && request.resource.data.reservationType == 'DRAFT'
+        && request.resource.data.declarationId is string
+        && request.resource.data.periodId == (declarationData.keys().hasAny(['periodId']) && declarationData.periodId is string && declarationData.periodId.size() > 0 ? declarationData.periodId : get(/databases/$(database)/documents/periods/current).data.periodId)
+        && request.resource.data.period == declarationData.period
+        && exists(/databases/$(database)/documents/periods/$(request.resource.data.periodId))
+        && get(/databases/$(database)/documents/periods/$(request.resource.data.periodId)).data.name == request.resource.data.period
+        && (request.resource.data.status == 'LIBERADA'
+          || request.resource.data.declarationVersion == declarationData.version)
+        && request.resource.data.classroomId is string
+        && request.resource.data.weeklyHours is list
+        && request.resource.data.weeklyHours.size() > 0
+        && request.resource.data.status in ['PENDIENTE', 'LIBERADA']
+        && request.resource.data.campusId == userProfile().campusId
+        && declarationData.ownerUid == request.auth.uid
+        && (request.resource.data.status == 'LIBERADA'
+          || request.resource.data.ownerName == declarationData.ownerName)
+        && declarationData.id == request.resource.data.declarationId
+        && declarationData.campusId == userProfile().campusId
+        && declarationData.state == 'BORRADOR'
+        && (request.resource.data.status == 'LIBERADA'
+          || (request.resource.data.status == 'PENDIENTE'
+            && roomData.active == true
+            && roomData.campusId == userProfile().campusId));
+    }
+
+    function canReleaseOwnDraftAvailability(availabilityId) {
+      let declarationData = get(/databases/$(database)/documents/declarations/$(resource.data.declarationId)).data;
+      return hasRole('declarant')
+        && resource.data.requestId == availabilityId
+        && resource.data.reservationType == 'DRAFT'
+        && resource.data.status == 'PENDIENTE'
+        && request.resource.data.status == 'LIBERADA'
+        && request.resource.data.requestId == resource.data.requestId
+        && request.resource.data.declarationId == resource.data.declarationId
+        && request.resource.data.classroomId == resource.data.classroomId
+        && request.resource.data.campusId == resource.data.campusId
+        && resource.data.campusId == userProfile().campusId
+        && declarationData.id == resource.data.declarationId
+        && declarationData.ownerUid == request.auth.uid
+        && declarationData.campusId == userProfile().campusId
+        && declarationData.state in ['BORRADOR', 'VALIDADA', 'PENDIENTE_FIRMA_DECLARANTE', 'FIRMADA_POR_DECLARANTE', 'DEVUELTA']
+        && request.resource.data.updatedAt is string
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']);
+    }
+
+    function availabilityMatchesAfterRequest(requestId) {
+      let requestData = getAfter(/databases/$(database)/documents/classroomRequests/$(requestId)).data;
+      let declarationData = getAfter(/databases/$(database)/documents/declarations/$(requestData.declarationId)).data;
+      // La proyección hereda el período del trámite y valida que exista en el catálogo.
+      // Los registros antiguos pueden no tener periodId en classroomRequests.
+      return request.resource.data.requestId == requestId
+        && request.resource.data.declarationId == requestData.declarationId
+        && request.resource.data.declarationVersion == (requestData.keys().hasAny(['declarationVersion']) && requestData.declarationVersion is int ? requestData.declarationVersion : 1)
+        && request.resource.data.periodId is string
+        && request.resource.data.periodId.size() > 0
+        && request.resource.data.period is string
+        && request.resource.data.period == (requestData.keys().hasAny(['period']) && requestData.period is string && requestData.period.size() > 0 ? requestData.period : declarationData.period)
+        && exists(/databases/$(database)/documents/periods/$(request.resource.data.periodId))
+        && get(/databases/$(database)/documents/periods/$(request.resource.data.periodId)).data.name == request.resource.data.period
+        && ((!requestData.keys().hasAny(['periodId']) || !(requestData.periodId is string) || requestData.periodId.size() == 0)
+          || request.resource.data.periodId == requestData.periodId)
+        && ((!declarationData.keys().hasAny(['periodId']) || !(declarationData.periodId is string) || declarationData.periodId.size() == 0)
+          || request.resource.data.periodId == declarationData.periodId)
+        && request.resource.data.classroomId == requestData.classroomId
+        && request.resource.data.classroomName == (requestData.keys().hasAny(['classroomName']) && requestData.classroomName is string ? requestData.classroomName : 'Aula')
+        && request.resource.data.campusId == requestData.campusId
+        && request.resource.data.campusName == (requestData.keys().hasAny(['campusName']) && requestData.campusName is string ? requestData.campusName : '')
+        && request.resource.data.ownerName == (requestData.keys().hasAny(['ownerName']) && requestData.ownerName is string ? requestData.ownerName : '')
+        && request.resource.data.weeklyHours == (requestData.keys().hasAny(['weeklyHours']) && requestData.weeklyHours is list ? requestData.weeklyHours : [])
+        && request.resource.data.status == (requestData.keys().hasAny(['status']) && requestData.status is string ? requestData.status : 'PENDIENTE')
+        && request.resource.data.reservationType == (requestData.keys().hasAny(['reservationType']) && requestData.reservationType is string ? requestData.reservationType : (requestData.keys().hasAny(['draftReservation']) && requestData.draftReservation == true ? 'DRAFT' : 'REQUEST'));
+    }
+
+    function safeAvailabilityProjection() {
+      return request.resource.data.ownerName is string
+        && request.resource.data.keys().hasOnly([
+        'requestId', 'declarationId', 'declarationVersion', 'reservationType',
+        'periodId', 'period',
+        'classroomId', 'classroomName', 'campusId', 'campusName', 'ownerName',
+        'weeklyHours', 'status', 'createdAt', 'updatedAt'
+      ]);
+    }
+
+    function adminDraftOwnerNameSync() {
+      let declarationData = get(/databases/$(database)/documents/declarations/$(resource.data.declarationId)).data;
+      return hasRole('admin')
+        && resource.data.reservationType == 'DRAFT'
+        && request.resource.data.requestId == resource.data.requestId
+        && request.resource.data.declarationId == resource.data.declarationId
+        && request.resource.data.classroomId == resource.data.classroomId
+        && request.resource.data.campusId == resource.data.campusId
+        && request.resource.data.weeklyHours == resource.data.weeklyHours
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.ownerName == declarationData.ownerName
+        && request.resource.data.period is string
+        && request.resource.data.period == declarationData.period
+        && request.resource.data.periodId is string
+        && request.resource.data.periodId.size() > 0
+        && exists(/databases/$(database)/documents/periods/$(request.resource.data.periodId))
+        && get(/databases/$(database)/documents/periods/$(request.resource.data.periodId)).data.name == declarationData.period
+        && ((!declarationData.keys().hasAny(['periodId']) || !(declarationData.periodId is string) || declarationData.periodId.size() == 0)
+          || request.resource.data.periodId == declarationData.periodId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerName', 'periodId', 'period', 'updatedAt'])
+        && safeAvailabilityProjection();
     }
 
     function hasActivePeriod() {
@@ -27,7 +176,17 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.supervisorUid == resource.data.supervisorUid
         && request.resource.data.period == resource.data.period
-        && request.resource.data.campusId == resource.data.campusId;
+        && ((resource.data.keys().hasAny(['periodId']) && request.resource.data.keys().hasAny(['periodId']) && request.resource.data.periodId == resource.data.periodId)
+          || (!resource.data.keys().hasAny(['periodId']) && !request.resource.data.keys().hasAny(['periodId']))
+          || (!resource.data.keys().hasAny(['periodId']) && request.resource.data.keys().hasAny(['periodId'])
+            && exists(/databases/$(database)/documents/periods/$(request.resource.data.periodId))
+            && get(/databases/$(database)/documents/periods/$(request.resource.data.periodId)).data.name == resource.data.period))
+        && request.resource.data.campusId == resource.data.campusId
+        && request.resource.data.ownerName == resource.data.ownerName
+        && request.resource.data.identification == resource.data.identification
+        && request.resource.data.phone == resource.data.phone
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.unit == resource.data.unit;
     }
 
     function sameDeclarationContent() {
@@ -130,6 +289,7 @@ service cloud.firestore {
     function supervisorTransition() {
       return hasRole('supervisor')
         && resource.data.campusId == userProfile().campusId
+        && resource.data.unit == userProfile().unit
         && resource.data.supervisorUid == request.auth.uid
         && sameDeclarationIdentity()
         && sameDeclarationContent()
@@ -173,6 +333,8 @@ service cloud.firestore {
           (request.resource.data.state == 'ANULADA'
             && resource.data.state != 'FINALIZADA'
             && resource.data.state != 'ANULADA')
+          || (resource.data.state == 'RECIBIDA_RRHH'
+            && request.resource.data.state == 'FINALIZADA')
           || (resource.data.state == 'FINALIZADA'
             && request.resource.data.state == 'FINALIZADA')
         );
@@ -198,8 +360,12 @@ service cloud.firestore {
     }
 
     match /classrooms/{classroomId} {
-      allow read: if signedIn() && (
-        hasRole('admin') || resource.data.campusId == userProfile().campusId
+      // La lectura de aulas queda restringida a la sede del perfil activo.
+      // Las sedes explícitas permiten evaluar consultas filtradas por campusId.
+      allow read: if signedIn() && userProfile().active == true && (
+        hasRole('admin')
+        || (userProfile().campusId == 'sur' && resource.data.campusId == 'sur')
+        || (userProfile().campusId == 'pacifico' && resource.data.campusId == 'pacifico')
       );
       allow create: if hasRole('admin')
         && request.resource.data.campusId in ['sur', 'pacifico']
@@ -214,46 +380,302 @@ service cloud.firestore {
       allow delete: if hasRole('admin');
     }
 
+    // Revisiones técnicas para serializar envíos concurrentes por aula.
+    // No contienen horarios ni datos de identificación: solo sede, aula y contador.
+    match /classroomLocks/{classroomId} {
+      allow read: if signedIn() && userProfile().active == true && (
+        !exists(/databases/$(database)/documents/classroomLocks/$(classroomId))
+        || resource.data.campusId == userProfile().campusId
+        || hasRole('admin')
+      );
+
+      allow create: if (
+          hasRole('declarant')
+          && request.resource.data.classroomId == classroomId
+          && request.resource.data.campusId == userProfile().campusId
+          && request.resource.data.revision == 1
+          && request.resource.data.lastRequestId is string
+          && get(/databases/$(database)/documents/classrooms/$(classroomId)).data.active == true
+          && get(/databases/$(database)/documents/classrooms/$(classroomId)).data.campusId == userProfile().campusId
+          && lockHasValidReservation(classroomId)
+        ) || (
+          // Los roles autorizados también pueden crear el contador al liberar una reserva antigua.
+          request.resource.data.lastRequestId is string
+          && canManageClassroomRequest(request.resource.data.lastRequestId)
+          && request.resource.data.classroomId == classroomId
+          && request.resource.data.revision == 1
+          && getAfter(/databases/$(database)/documents/classroomAvailability/$(request.resource.data.lastRequestId)).data.classroomId == classroomId
+          && getAfter(/databases/$(database)/documents/classroomAvailability/$(request.resource.data.lastRequestId)).data.campusId == request.resource.data.campusId
+          && getAfter(/databases/$(database)/documents/classroomAvailability/$(request.resource.data.lastRequestId)).data.status in ['PENDIENTE', 'APROBADA', 'LIBERADA']
+          && (hasRole('admin') || request.resource.data.campusId == userProfile().campusId)
+        ) || (
+          canReleaseOwnDraftLock(classroomId)
+          && request.resource.data.classroomId == classroomId
+          && request.resource.data.campusId == userProfile().campusId
+          && request.resource.data.revision == 1
+          && request.resource.data.updatedAt is string
+          && request.resource.data.keys().hasOnly(['campusId', 'classroomId', 'revision', 'lastRequestId', 'updatedAt'])
+        );
+
+      allow update: if (
+          hasRole('declarant')
+          && resource.data.classroomId == classroomId
+          && resource.data.campusId == userProfile().campusId
+          && request.resource.data.classroomId == resource.data.classroomId
+          && request.resource.data.campusId == resource.data.campusId
+          && request.resource.data.revision == resource.data.revision + 1
+          && request.resource.data.lastRequestId is string
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision', 'lastRequestId', 'updatedAt'])
+          && lockHasValidReservation(classroomId)
+        ) || (
+          // Retirar o liberar un bloque también cambia la revisión del aula y fuerza a
+          // los intentos de reserva simultáneos a volver a comprobar la disponibilidad.
+          resource.data.classroomId == classroomId
+          && request.resource.data.classroomId == resource.data.classroomId
+          && request.resource.data.campusId == resource.data.campusId
+          && request.resource.data.revision == resource.data.revision + 1
+          && request.resource.data.lastRequestId is string
+          && canManageClassroomRequest(request.resource.data.lastRequestId)
+          && getAfter(/databases/$(database)/documents/classroomAvailability/$(request.resource.data.lastRequestId)).data.classroomId == classroomId
+          && getAfter(/databases/$(database)/documents/classroomAvailability/$(request.resource.data.lastRequestId)).data.campusId == resource.data.campusId
+          && getAfter(/databases/$(database)/documents/classroomAvailability/$(request.resource.data.lastRequestId)).data.status in ['PENDIENTE', 'APROBADA', 'LIBERADA']
+          && (hasRole('admin') || resource.data.campusId == userProfile().campusId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision', 'lastRequestId', 'updatedAt'])
+        ) || (
+          canReleaseOwnDraftLock(classroomId)
+          && resource.data.classroomId == classroomId
+          && resource.data.campusId == userProfile().campusId
+          && request.resource.data.classroomId == resource.data.classroomId
+          && request.resource.data.campusId == resource.data.campusId
+          && request.resource.data.revision == resource.data.revision + 1
+          && request.resource.data.updatedAt is string
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision', 'lastRequestId', 'updatedAt'])
+        );
+
+      allow delete: if false;
+    }
+
+    // Índice de disponibilidad: sede, aula, estado, horarios y solo el nombre del profesor
+    // para que los usuarios de la misma sede identifiquen la reserva. No contiene UID,
+    // identificación, teléfono, correo ni observaciones.
+    // Indicador de que el índice horario se migró desde las solicitudes existentes.
+    match /classroomAvailabilityMeta/{metaId} {
+      allow read: if signedIn() && userProfile().active == true;
+      allow create, update: if hasRole('admin')
+        && metaId == 'current'
+        && request.resource.data.ready is bool
+        && request.resource.data.schemaVersion == 4
+        && request.resource.data.updatedAt is string
+        && request.resource.data.keys().hasOnly(['ready', 'schemaVersion', 'updatedAt', 'requestCount']);
+      allow delete: if false;
+    }
+
+    match /classroomAvailability/{requestId} {
+      // El índice muestra solo el nombre del profesor como dato mínimo de reserva; nunca incluye contactos ni identificación.
+      allow read: if signedIn() && userProfile().active == true && (
+        !exists(/databases/$(database)/documents/classroomAvailability/$(requestId))
+        || hasRole('admin') || resource.data.campusId == userProfile().campusId
+      );
+
+      allow create: if (
+          // First handle a temporary hold created atomically with a saved draft.
+          hasRole('declarant')
+          && safeAvailabilityProjection()
+          && draftAvailabilityMatches(requestId)
+        ) || (
+          hasRole('declarant')
+          && getAfter(/databases/$(database)/documents/classroomRequests/$(requestId)).data.ownerUid == request.auth.uid
+          && availabilityMatchesAfterRequest(requestId)
+          && safeAvailabilityProjection()
+          && request.resource.data.status == 'PENDIENTE'
+        ) || (
+          // Administración migra las solicitudes antiguas sin copiar datos de contacto ni identificación.
+          hasRole('admin')
+          && availabilityMatchesAfterRequest(requestId)
+          && safeAvailabilityProjection()
+        ) || (
+          hasRole('supervisor')
+          && getAfter(/databases/$(database)/documents/classroomRequests/$(requestId)).data.supervisorUid == request.auth.uid
+          && availabilityMatchesAfterRequest(requestId)
+          && safeAvailabilityProjection()
+        );
+
+      allow update: if (
+        hasRole('declarant')
+        && resource.data.reservationType == 'DRAFT'
+        && request.resource.data.reservationType == 'DRAFT'
+        && request.resource.data.requestId == resource.data.requestId
+        && request.resource.data.declarationId == resource.data.declarationId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'declarationVersion', 'reservationType', 'periodId', 'period', 'classroomId', 'classroomName',
+          'campusId', 'campusName', 'ownerName', 'weeklyHours', 'status', 'updatedAt'
+        ])
+        && safeAvailabilityProjection()
+        && draftAvailabilityMatches(requestId)
+      ) || (
+        hasRole('declarant')
+        && resource.data.reservationType == 'DRAFT'
+        && request.resource.data.reservationType == 'REQUEST'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reservationType', 'ownerName', 'createdAt', 'updatedAt'])
+        && availabilityMatchesAfterRequest(requestId)
+        && safeAvailabilityProjection()
+        && getAfter(/databases/$(database)/documents/declarations/$(resource.data.declarationId)).data.ownerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/declarations/$(resource.data.declarationId)).data.state == 'PENDIENTE_FIRMA_SUPERIOR'
+      ) || (
+        hasRole('admin')
+        && safeAvailabilityProjection()
+        && availabilityMatchesAfterRequest(requestId)
+      ) || (
+        (
+          (hasRole('supervisor')
+            && getAfter(/databases/$(database)/documents/classroomRequests/$(requestId)).data.supervisorUid == request.auth.uid)
+          || (hasRole('hr')
+            && getAfter(/databases/$(database)/documents/classroomRequests/$(requestId)).data.campusId == userProfile().campusId)
+        )
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'weeklyHours'])
+        && request.resource.data.requestId == resource.data.requestId
+        && request.resource.data.declarationId == resource.data.declarationId
+        && request.resource.data.classroomId == resource.data.classroomId
+        && request.resource.data.campusId == resource.data.campusId
+        && availabilityMatchesAfterRequest(requestId)
+        && safeAvailabilityProjection()
+      ) || canReleaseOwnDraftAvailability(requestId) || adminDraftOwnerNameSync();
+      allow delete: if false;
+    }
+
     match /classroomRequests/{requestId} {
+      // La solicitud nace de una declaración enviada al superior; el profesor solo
+      // puede crearla para sí mismo y para un aula activa de su sede.
       allow create: if hasRole('declarant')
+        && request.resource.data.keys().hasOnly([
+          'id', 'declarationId', 'declarationVersion', 'periodId', 'period', 'classroomId', 'classroomName',
+          'campusId', 'campusName', 'ownerUid', 'ownerName', 'supervisorUid',
+          'weeklyHours', 'status', 'createdAt', 'updatedAt', 'decisionBy',
+          'decisionAt', 'decisionObservation'
+        ])
+        && request.resource.data.id == requestId
+        && request.resource.data.ownerName is string
+        && request.resource.data.createdAt is string
+        && request.resource.data.updatedAt is string
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.campusId == userProfile().campusId
+        && request.resource.data.supervisorUid is string
+        && request.resource.data.declarationId is string
+        && getAfter(/databases/$(database)/documents/declarations/$(request.resource.data.declarationId)).data.ownerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/declarations/$(request.resource.data.declarationId)).data.state == 'PENDIENTE_FIRMA_SUPERIOR'
+        && getAfter(/databases/$(database)/documents/declarations/$(request.resource.data.declarationId)).data.supervisorUid == request.resource.data.supervisorUid
+        && request.resource.data.periodId == getAfter(/databases/$(database)/documents/declarations/$(request.resource.data.declarationId)).data.periodId
+        && request.resource.data.period == getAfter(/databases/$(database)/documents/declarations/$(request.resource.data.declarationId)).data.period
         && request.resource.data.classroomId is string
         && get(/databases/$(database)/documents/classrooms/$(request.resource.data.classroomId)).data.active == true
         && get(/databases/$(database)/documents/classrooms/$(request.resource.data.classroomId)).data.campusId == userProfile().campusId
         && request.resource.data.weeklyHours is list
         && request.resource.data.status == 'PENDIENTE';
 
-      allow read: if hasRole('admin') || (
-        hasRole('declarant')
-        && resource.data.ownerUid == request.auth.uid
-      );
+      // Los documentos completos solo los leen sus participantes autorizados.
+      // La disponibilidad compartida se consulta en classroomAvailability, que no contiene datos personales.
+      allow read: if hasRole('admin')
+        || (signedIn() && resource.data.campusId == userProfile().campusId && (
+          (hasRole('declarant') && resource.data.ownerUid == request.auth.uid)
+          || (hasRole('supervisor') && resource.data.supervisorUid == request.auth.uid)
+          || hasRole('hr')
+        ));
 
-      allow update: if hasRole('admin')
-        && resource.data.status == 'PENDIENTE'
-        && request.resource.data.status in ['APROBADA', 'RECHAZADA']
-        && request.resource.data.decisionBy == request.auth.uid
-        && request.resource.data.decisionAt is string
-        && (request.resource.data.status == 'APROBADA'
-          || (request.resource.data.decisionObservation is string
-            && request.resource.data.decisionObservation.size() > 0))
-        && request.resource.data.ownerUid == resource.data.ownerUid
-        && request.resource.data.classroomId == resource.data.classroomId
-        && request.resource.data.campusId == resource.data.campusId
-        && request.resource.data.weeklyHours == resource.data.weeklyHours
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'updatedAt', 'decisionBy', 'decisionByName', 'decisionAt', 'decisionObservation'
-        ]);
+      // La reserva se aprueba solo cuando RR. HH. finaliza la declaración.
+      // No hay aprobación manual independiente de solicitudes de aulas.
+      allow update: if (
+          (hasRole('admin') || (hasRole('hr') && resource.data.campusId == userProfile().campusId))
+          && resource.data.status == 'PENDIENTE'
+          && request.resource.data.status == 'APROBADA'
+          && getAfter(/databases/$(database)/documents/declarations/$(resource.data.declarationId)).data.state == 'FINALIZADA'
+          && getAfter(/databases/$(database)/documents/declarations/$(resource.data.declarationId)).data.campusId == resource.data.campusId
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.classroomId == resource.data.classroomId
+          && request.resource.data.campusId == resource.data.campusId
+          && request.resource.data.weeklyHours == resource.data.weeklyHours
+          && request.resource.data.supervisorUid == resource.data.supervisorUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'updatedAt', 'decisionBy', 'decisionAt', 'decisionObservation'
+          ])
+        ) || (
+          // Las reservas pendientes se liberan cuando el supervisor devuelve o el administrador anula la declaración.
+          (hasRole('admin')
+            || (hasRole('supervisor') && resource.data.supervisorUid == request.auth.uid)
+            || (hasRole('hr') && resource.data.campusId == userProfile().campusId))
+          && resource.data.status == 'PENDIENTE'
+          && request.resource.data.status == 'LIBERADA'
+          && getAfter(/databases/$(database)/documents/declarations/$(resource.data.declarationId)).data.state in ['DEVUELTA', 'ANULADA']
+          && getAfter(/databases/$(database)/documents/declarations/$(resource.data.declarationId)).data.campusId == resource.data.campusId
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.classroomId == resource.data.classroomId
+          && request.resource.data.campusId == resource.data.campusId
+          && request.resource.data.weeklyHours == resource.data.weeklyHours
+          && request.resource.data.supervisorUid == resource.data.supervisorUid
+          && request.resource.data.decisionBy == request.auth.uid
+          && request.resource.data.decisionAt is string
+          && request.resource.data.decisionObservation is string
+          && request.resource.data.decisionObservation.size() > 0
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'updatedAt', 'decisionBy', 'decisionAt', 'decisionObservation'
+          ])
+        ) || (
+          // Administración, el superior asignado o RR. HH. puede retirar un bloque
+          // individual de una reserva pendiente o aprobada, dejando historial del motivo.
+          (hasRole('admin')
+            || (hasRole('supervisor') && resource.data.supervisorUid == request.auth.uid)
+            || (hasRole('hr') && resource.data.campusId == userProfile().campusId))
+          && resource.data.status in ['PENDIENTE', 'APROBADA']
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.classroomId == resource.data.classroomId
+          && request.resource.data.campusId == resource.data.campusId
+          && request.resource.data.supervisorUid == resource.data.supervisorUid
+          && request.resource.data.weeklyHours is list
+          && request.resource.data.weeklyHours.size() == resource.data.weeklyHours.size() - 1
+          && resource.data.weeklyHours.hasAll(request.resource.data.weeklyHours)
+          && request.resource.data.removedSlots is list
+          && request.resource.data.removedSlots.size() == (resource.data.keys().hasAny(['removedSlots']) ? resource.data.removedSlots.size() + 1 : 1)
+          && (!resource.data.keys().hasAny(['removedSlots'])
+            || request.resource.data.removedSlots.hasAll(resource.data.removedSlots))
+          && request.resource.data.requestedWeeklyHours is list
+          && ((resource.data.keys().hasAny(['requestedWeeklyHours'])
+              && request.resource.data.requestedWeeklyHours == resource.data.requestedWeeklyHours)
+            || (!resource.data.keys().hasAny(['requestedWeeklyHours'])
+              && request.resource.data.requestedWeeklyHours == resource.data.weeklyHours))
+          && request.resource.data.lastRemovalBy == request.auth.uid
+          && request.resource.data.lastRemovalAt is string
+          && request.resource.data.lastRemovalReason is string
+          && request.resource.data.lastRemovalReason.size() > 0
+          && request.resource.data.removedSlots[request.resource.data.removedSlots.size() - 1].removedBy == request.auth.uid
+          && request.resource.data.removedSlots[request.resource.data.removedSlots.size() - 1].removedAt == request.resource.data.lastRemovalAt
+          && request.resource.data.removedSlots[request.resource.data.removedSlots.size() - 1].reason == request.resource.data.lastRemovalReason
+          && request.resource.data.removedSlots[request.resource.data.removedSlots.size() - 1].day is string
+          && request.resource.data.removedSlots[request.resource.data.removedSlots.size() - 1].startTime is string
+          && request.resource.data.removedSlots[request.resource.data.removedSlots.size() - 1].endTime is string
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'weeklyHours', 'requestedWeeklyHours', 'removedSlots', 'lastRemovalAt',
+            'lastRemovalBy', 'lastRemovalByName', 'lastRemovalReason', 'updatedAt'
+          ])
+        );
       allow delete: if false;
     }
 
+
     match /declarations/{declarationId} {
       allow create: if hasRole('declarant')
-        && hasActivePeriod()
-        && request.resource.data.period == get(/databases/$(database)/documents/periods/current).data.name
+        && request.resource.data.periodId is string
+        && request.resource.data.periodId.size() > 0
+        && exists(/databases/$(database)/documents/periods/$(request.resource.data.periodId))
+        && get(/databases/$(database)/documents/periods/$(request.resource.data.periodId)).data.active == true
+        && request.resource.data.period == get(/databases/$(database)/documents/periods/$(request.resource.data.periodId)).data.name
         && request.resource.data.supervisorUid is string
         && request.resource.data.supervisorUid.size() > 0
         && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerName == userProfile().name
+        && request.resource.data.identification == userProfile().identification
+        && request.resource.data.phone == userProfile().phone
+        && request.resource.data.email == userProfile().email
+        && request.resource.data.unit == userProfile().unit
         && request.resource.data.campusId is string
         && request.resource.data.campusId == userProfile().campusId
         && request.resource.data.id == declarationId
@@ -266,6 +688,7 @@ service cloud.firestore {
           (hasRole('declarant') && resource.data.ownerUid == request.auth.uid)
           || (hasRole('supervisor')
             && resource.data.supervisorUid == request.auth.uid
+            && resource.data.unit == userProfile().unit
             && resource.data.state in ['PENDIENTE_FIRMA_SUPERIOR', 'FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH', 'DEVUELTA'])
           || hasRole('hr')
         ))
@@ -278,7 +701,10 @@ service cloud.firestore {
         || adminTransition()
       );
 
-      allow delete: if false;
+      allow delete: if hasRole('declarant')
+        && resource.data.ownerUid == request.auth.uid
+        && resource.data.campusId == userProfile().campusId
+        && resource.data.state in ['BORRADOR', 'VALIDADA', 'PENDIENTE_FIRMA_DECLARANTE', 'FIRMADA_POR_DECLARANTE', 'DEVUELTA'];
     }
   }
 }

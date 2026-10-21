@@ -4,18 +4,28 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../core/email_validation.dart';
 import '../models/app_user.dart';
 
-/// Define las acciones comunes de autenticación.
+/// Define las operaciones comunes de autenticación.
+/// Permite iniciar y cerrar sesiones sin depender de una implementación concreta.
+/// Facilita utilizar autenticación real o de demostración.
 abstract class AuthService {
-  /// Inicia sesión y devuelve el perfil de la persona autenticada.
+  /// Inicia una sesión con las credenciales o el rol de prueba recibido.
+  /// Comprueba los datos de acceso mediante el servicio correspondiente.
+  /// Devuelve el usuario autenticado o informa el motivo del rechazo.
   Future<AppUser> signIn(String email, String password, UserRole demoRole);
 
-  /// Cierra la sesión actual.
+  /// Cierra la sesión de la persona usuaria actual.
+  /// Ejecuta la operación en el servicio de autenticación configurado.
+  /// Permite limpiar el estado de acceso en la aplicación.
   Future<void> signOut();
 }
 
-/// Autenticación local para probar los flujos sin crear un proyecto Firebase.
+/// Implementa el inicio de sesión en modo demostración.
+/// Proporciona perfiles de prueba sin conectarse a Firebase Authentication.
+/// Permite probar la interfaz con roles simulados.
 class DemoAuthService implements AuthService {
-  /// Valida las credenciales de demostración y construye el perfil de prueba.
+  /// Inicia una sesión con las credenciales o el rol de prueba recibido.
+  /// Comprueba los datos de acceso mediante el servicio correspondiente.
+  /// Devuelve el usuario autenticado o informa el motivo del rechazo.
   @override
   Future<AppUser> signIn(
     String email,
@@ -56,10 +66,15 @@ class DemoAuthService implements AuthService {
     );
   }
 
-  /// No necesita invalidar tokens porque el modo local no usa Firebase Auth.
+  /// Cierra la sesión de la persona usuaria actual.
+  /// Ejecuta la operación en el servicio de autenticación configurado.
+  /// Permite limpiar el estado de acceso en la aplicación.
   @override
   Future<void> signOut() async {}
 
+  /// Obtiene el correo predeterminado para el servicio de demostración.
+  /// Usa el rol o los datos disponibles para seleccionar una cuenta de prueba.
+  /// Devuelve el correo que utiliza el inicio de sesión local.
   String _defaultEmail(UserRole role) => switch (role) {
         UserRole.declarant => 'declarante@ucr.ac.cr',
         UserRole.supervisor => 'superior@ucr.ac.cr',
@@ -68,13 +83,16 @@ class DemoAuthService implements AuthService {
       };
 }
 
-/// Autenticación real con Firebase Authentication y perfiles de Firestore.
+/// Implementa la autenticación mediante Firebase.
+/// Valida las credenciales y consulta el perfil asociado a la cuenta.
+/// Devuelve la información necesaria para iniciar o cerrar la sesión.
 class FirebaseAuthService implements AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
-  /// Inicia sesión y valida que exista un perfil activo y un rol autorizado.
-  /// Los usuarios regulares deben tener una sede; el administrador general no.
+  /// Inicia una sesión con las credenciales o el rol de prueba recibido.
+  /// Comprueba los datos de acceso mediante el servicio correspondiente.
+  /// Devuelve el usuario autenticado o informa el motivo del rechazo.
   @override
   Future<AppUser> signIn(
     String email,
@@ -179,10 +197,15 @@ class FirebaseAuthService implements AuthService {
     }
   }
 
-  /// Cierra la sesión de Firebase Authentication.
+  /// Cierra la sesión de la persona usuaria actual.
+  /// Ejecuta la operación en el servicio de autenticación configurado.
+  /// Permite limpiar el estado de acceso en la aplicación.
   @override
   Future<void> signOut() => _auth.signOut();
 
+  /// Prepara un mensaje de error de autenticación comprensible.
+  /// Interpreta el error recibido del servicio de acceso.
+  /// Devuelve el texto que puede mostrar la interfaz.
   String _authMessage(String code) {
     switch (code) {
       case 'invalid-credential':

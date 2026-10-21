@@ -1,70 +1,92 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-/// Muestra avisos pequeños dentro de la aplicación, sin una barra gris ancha.
-class AppMessage {
-  /// Muestra un mensaje de éxito o error usando el ScaffoldMessenger actual.
-  static void show(
-    BuildContext context,
-    String message, {
-    bool isError = false,
-  }) {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    final screenWidth = MediaQuery.maybeOf(context)?.size.width ?? 900;
-    showOnMessenger(
-      messenger,
-      message,
-      isError: isError,
-      width: screenWidth >= 500 ? 380 : null,
-    );
-  }
+import '../core/app_theme.dart';
 
-  /// Permite mostrar el aviso luego de cerrar un diálogo sin usar su contexto.
-  static void showOnMessenger(
-    ScaffoldMessengerState messenger,
-    String message, {
-    bool isError = false,
-    double? width,
-  }) {
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              isError ? Icons.error_outline : Icons.check_circle_outline,
-              color: Colors.white,
-              size: 20,
-            ),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Text(
-                message,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12.5,
-                  height: 1.3,
+/// Centraliza la presentación de mensajes temporales.
+/// Muestra avisos de éxito o error con un estilo uniforme.
+/// Permite informar el resultado de las operaciones a la persona usuaria.
+class AppMessage {
+  static OverlayEntry? _currentEntry;
+  static Timer? _timer;
+
+  /// Muestra la información relacionada con show.
+  /// Prepara los datos necesarios para completar la operación.
+  /// Devuelve el resultado en el formato que requiere el resto del sistema.
+  static void show(BuildContext context, String message, {bool isError = false}) {
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      if (messenger != null) showOnMessenger(messenger, message, isError: isError);
+      return;
+    }
+
+    _timer?.cancel();
+    _currentEntry?.remove();
+    _currentEntry = OverlayEntry(
+      builder: (overlayContext) {
+        final width = MediaQuery.of(overlayContext).size.width;
+        return Positioned(
+          top: MediaQuery.of(overlayContext).padding.top + 14,
+          left: 16,
+          right: 16,
+          child: IgnorePointer(
+            child: SafeArea(
+              bottom: false,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: width >= 500 ? 380 : width),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: isError ? AppPalette.danger : AppPalette.primary,
+                        borderRadius: BorderRadius.circular(12),
+                        boxShadow: const [BoxShadow(color: Color(0x26000000), blurRadius: 16, offset: Offset(0, 5))],
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(isError ? Icons.error_outline : Icons.check_circle_outline, color: Colors.white, size: 20),
+                        const SizedBox(width: 10),
+                        Flexible(child: Text(message, style: const TextStyle(color: Colors.white, fontSize: 12.5, height: 1.3))),
+                      ]),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ],
-        ),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: isError
-            ? const Color(0xFFAD3F3F)
-            : const Color(0xFF176B68),
-        elevation: 4,
-        duration: const Duration(seconds: 3),
-        width: width,
-        margin: width == null
-            ? const EdgeInsets.fromLTRB(12, 0, 12, 14)
-            : null,
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-      ),
+          ),
+        );
+      },
     );
+    overlay.insert(_currentEntry!);
+    _timer = Timer(const Duration(seconds: 3), () {
+      _currentEntry?.remove();
+      _currentEntry = null;
+    });
+  }
+
+  /// Muestra la información relacionada con show On Messenger.
+  /// Prepara los datos necesarios para completar la operación.
+  /// Devuelve el resultado en el formato que requiere el resto del sistema.
+  static void showOnMessenger(ScaffoldMessengerState messenger, String message, {bool isError = false, double? width}) {
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(isError ? Icons.error_outline : Icons.check_circle_outline, color: Colors.white, size: 20),
+        const SizedBox(width: 10),
+        Flexible(child: Text(message, style: const TextStyle(color: Colors.white, fontSize: 12.5, height: 1.3))),
+      ]),
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: isError ? AppPalette.danger : AppPalette.primary,
+      elevation: 4,
+      duration: const Duration(seconds: 3),
+      width: width,
+      margin: width == null ? const EdgeInsets.fromLTRB(12, 0, 12, 14) : null,
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ));
   }
 }

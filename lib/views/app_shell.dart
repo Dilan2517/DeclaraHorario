@@ -1,60 +1,121 @@
 import 'package:flutter/material.dart';
 
-import '../widgets/app_message.dart';
 import '../controllers/app_controller.dart';
+import '../core/app_theme.dart';
+import '../core/status_labels.dart';
 import '../models/app_user.dart';
 import '../models/declaration.dart';
+import '../widgets/app_message.dart';
+import 'classrooms_page.dart';
+import 'personal_schedule_panel.dart';
 import 'declaration_detail_dialog.dart';
-import 'user_management_panel.dart';
 import 'declaration_form_page.dart';
 import 'my_account_page.dart';
-import 'classrooms_page.dart';
+import 'user_management_panel.dart';
 
-/// Estructura principal con navegación, resumen y lista de trámites.
+/// Define la estructura principal de navegación de DeclaraHorario.
+/// Conecta el menú, el resumen, las declaraciones y las funciones por rol.
+/// Presenta el contenido correspondiente a la sesión activa.
 class AppShell extends StatefulWidget {
+  /// Crea una instancia de AppShell.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const AppShell({super.key, required this.controller});
 
   final AppController controller;
 
+  /// Crea el objeto que administra el estado del componente.
+  /// Asocia la pantalla con la clase que controla sus cambios.
+  /// Devuelve la instancia de estado que utilizará Flutter.
   @override
   State<AppShell> createState() => _AppShellState();
 }
 
+/// Controla el estado de navegación y administración del panel principal.
+/// Gestiona búsqueda, período, unidades y acciones disponibles.
+/// Actualiza la pantalla según los cambios del controlador.
 class _AppShellState extends State<AppShell> {
   String _section = 'Resumen';
   String _search = '';
   late final TextEditingController _periodController;
   late final TextEditingController _unitController;
+  late final TextEditingController _periodStartController;
+  late final TextEditingController _periodEndController;
   late bool _periodEnabled;
+  String _editingPeriodId = '';
 
+  /// Inicializa el estado del componente al crearse.
+  /// Prepara los controladores y las consultas que necesita la pantalla.
+  /// Deja el widget listo para cargar y mostrar los datos.
   @override
   void initState() {
     super.initState();
     _periodController = TextEditingController(text: widget.controller.activePeriod);
     _unitController = TextEditingController();
+    _periodStartController = TextEditingController();
+    _periodEndController = TextEditingController();
     _periodEnabled = widget.controller.periodActive;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadCurrentPeriod());
   }
 
+
+  /// Gestiona la operación load Current Period.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
+  Future<void> _loadCurrentPeriod() async {
+    try {
+      final period = await controller.repository.getActivePeriod();
+      if (!mounted || _editingPeriodId.isNotEmpty) return;
+      setState(() {
+        _editingPeriodId = (period['id'] ?? period['periodId'] ?? '').toString();
+        _periodController.text = (period['name'] ?? controller.activePeriod).toString();
+        _periodStartController.text = (period['startDate'] ?? '').toString();
+        _periodEndController.text = (period['endDate'] ?? '').toString();
+        _periodEnabled = period['active'] == true || period['acceptingDeclarations'] == true;
+      });
+    } catch (_) {
+      // Los campos quedan disponibles para registrar un período nuevo.
+    }
+  }
+
+  /// Libera los recursos utilizados por el componente.
+  /// Cierra controladores y suscripciones que ya no se necesitan.
+  /// Evita mantener recursos activos cuando se abandona la pantalla.
   @override
   void dispose() {
     _periodController.dispose();
     _unitController.dispose();
+    _periodStartController.dispose();
+    _periodEndController.dispose();
     super.dispose();
   }
 
+  /// Obtiene el valor calculado de controller.
+  /// Consulta el estado o los datos que corresponden al objeto actual.
+  /// Expone la información sin modificar los campos originales.
   AppController get controller => widget.controller;
+  /// Obtiene el valor calculado de currentUser.
+  /// Consulta el estado o los datos que corresponden al objeto actual.
+  /// Expone la información sin modificar los campos originales.
   AppUser get currentUser => controller.user!;
 
+  /// Obtiene el valor calculado de _navigationItems.
+  /// Consulta el estado o los datos que corresponden al objeto actual.
+  /// Expone la información sin modificar los campos originales.
   List<String> get _navigationItems {
     final items = <String>['Resumen', 'Declaraciones'];
+    if (currentUser.role == UserRole.declarant) items.add('Aulas');
     if (currentUser.role == UserRole.supervisor) items.add('Bandeja de revisión');
     if (currentUser.role == UserRole.hr) items.add('Recepción RR. HH.');
     if (currentUser.role == UserRole.admin) items.addAll(['Administración', 'Aulas', 'Auditoría']);
-    if (currentUser.role == UserRole.declarant) items.add('Aulas');
+    if (currentUser.role == UserRole.supervisor || currentUser.role == UserRole.hr) items.add('Aulas');
     items.add('Mi cuenta');
     return items;
   }
 
+  /// Construye la interfaz visual del componente.
+  /// Organiza los elementos, datos y acciones que corresponden a la pantalla.
+  /// Devuelve los widgets que Flutter presenta a la persona usuaria.
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -64,22 +125,23 @@ class _AppShellState extends State<AppShell> {
         final items = _navigationItems;
         if (!items.contains(_section)) _section = 'Resumen';
         return Scaffold(
-          backgroundColor: const Color(0xFFF4F7F9),
+          backgroundColor: AppPalette.background,
           drawer: wide ? null : Drawer(child: _buildNavigationList(items)),
           appBar: AppBar(
             backgroundColor: Colors.white,
-            surfaceTintColor: Colors.white,
+            surfaceTintColor: Colors.transparent,
             elevation: 0,
+            shape: const Border(bottom: BorderSide(color: AppPalette.border)),
             leading: wide ? null : Builder(builder: (context) => IconButton(icon: const Icon(Icons.menu), onPressed: () => Scaffold.of(context).openDrawer())),
             title: Row(children: [
               Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(color: const Color(0xFFE2F1EF), borderRadius: BorderRadius.circular(10)),
-                child: const Icon(Icons.fact_check_outlined, color: Color(0xFF176B68), size: 21),
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(color: AppPalette.primarySoft, borderRadius: BorderRadius.circular(11)),
+                child: const Icon(Icons.fact_check_outlined, color: AppPalette.primary, size: 22),
               ),
               const SizedBox(width: 10),
-              const Text('DeclaraHorario', style: TextStyle(color: Color(0xFF16394B), fontWeight: FontWeight.w800, fontSize: 18)),
+              const Text('DeclaraHorario', style: TextStyle(color: AppPalette.ink, fontWeight: FontWeight.w700, fontSize: 18)),
             ]),
             actions: [
               if (controller.isDemo)
@@ -87,8 +149,8 @@ class _AppShellState extends State<AppShell> {
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                    decoration: BoxDecoration(color: const Color(0xFFFFF2D6), borderRadius: BorderRadius.circular(20)),
-                    child: const Text('DEMOSTRACIÓN', style: TextStyle(color: Color(0xFF805D11), fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
+                    decoration: BoxDecoration(color: AppPalette.warningSoft, borderRadius: BorderRadius.circular(20)),
+                    child: const Text('DEMOSTRACIÓN', style: TextStyle(color: AppPalette.warning, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
                   ),
                 ),
               const SizedBox(width: 10),
@@ -105,15 +167,15 @@ class _AppShellState extends State<AppShell> {
                 child: Padding(
                   padding: const EdgeInsets.only(left: 8, right: 18),
                   child: Row(children: [
-                    CircleAvatar(radius: 16, backgroundColor: const Color(0xFFE0EEEB), child: Text(currentUser.name.isEmpty ? 'U' : currentUser.name.substring(0, 1).toUpperCase(), style: const TextStyle(color: Color(0xFF176B68), fontWeight: FontWeight.bold))),
+                    CircleAvatar(radius: 16, backgroundColor: AppPalette.primarySoft, child: Text(currentUser.name.isEmpty ? 'U' : currentUser.name.substring(0, 1).toUpperCase(), style: const TextStyle(color: AppPalette.primary, fontWeight: FontWeight.bold))),
                     if (MediaQuery.of(context).size.width > 520) ...[
                       const SizedBox(width: 9),
                       Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(currentUser.name, style: const TextStyle(fontSize: 12, color: Color(0xFF203E4D), fontWeight: FontWeight.w700)),
-                        Text('${currentUser.role.label} · ${currentUser.campusName.isEmpty ? currentUser.unit : currentUser.campusName}', style: const TextStyle(fontSize: 10, color: Color(0xFF76858F))),
+                        Text(currentUser.name, style: const TextStyle(fontSize: 12, color: AppPalette.ink, fontWeight: FontWeight.w700)),
+                        Text('${currentUser.role.label} · ${currentUser.campusName.isEmpty ? currentUser.unit : currentUser.campusName}', style: const TextStyle(fontSize: 10, color: AppPalette.muted)),
                       ]),
                       const SizedBox(width: 5),
-                      const Icon(Icons.keyboard_arrow_down, color: Color(0xFF667784), size: 19),
+                      const Icon(Icons.keyboard_arrow_down, color: AppPalette.muted, size: 19),
                     ],
                   ]),
                 ),
@@ -123,8 +185,8 @@ class _AppShellState extends State<AppShell> {
           body: Row(children: [
             if (wide)
               Container(
-                width: 226,
-                decoration: const BoxDecoration(color: Colors.white, border: Border(right: BorderSide(color: Color(0xFFE4E9ED)))),
+                width: 238,
+                decoration: const BoxDecoration(color: AppPalette.surface, border: Border(right: BorderSide(color: AppPalette.border))),
                 child: _buildNavigationList(items),
               ),
             Expanded(child: _buildMainContent()),
@@ -134,12 +196,15 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  /// Gestiona la operación build Navigation List.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _buildNavigationList(List<String> items) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 22, 18, 11),
-            child: Text('MENÚ PRINCIPAL', style: TextStyle(color: Colors.blueGrey.shade400, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+            child: Text('MENÚ PRINCIPAL', style: TextStyle(color: AppPalette.muted, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
           ),
           ...items.map((item) {
             final selected = item == _section;
@@ -160,9 +225,9 @@ class _AppShellState extends State<AppShell> {
                 dense: true,
                 selected: selected,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                selectedTileColor: const Color(0xFFE9F4F2),
-                leading: Icon(icon, size: 20, color: selected ? const Color(0xFF176B68) : const Color(0xFF6D7D87)),
-                title: Text(item, style: TextStyle(fontSize: 12.5, fontWeight: selected ? FontWeight.w700 : FontWeight.w500, color: selected ? const Color(0xFF176B68) : const Color(0xFF465D6B))),
+                selectedTileColor: AppPalette.primarySoft,
+                leading: Icon(icon, size: 20, color: selected ? AppPalette.primary : AppPalette.muted),
+                title: Text(item, style: TextStyle(fontSize: 13, fontWeight: selected ? FontWeight.w700 : FontWeight.w500, color: selected ? AppPalette.primary : AppPalette.text)),
                 onTap: () {
                   setState(() => _section = item);
                   if (Navigator.of(context).canPop() && MediaQuery.of(context).size.width < 900) Navigator.of(context).pop();
@@ -175,29 +240,38 @@ class _AppShellState extends State<AppShell> {
             padding: const EdgeInsets.all(16),
             child: Container(
               padding: const EdgeInsets.all(13),
-              decoration: BoxDecoration(color: const Color(0xFFF4F8F9), borderRadius: BorderRadius.circular(12)),
+              decoration: BoxDecoration(color: AppPalette.surfaceAlt, borderRadius: BorderRadius.circular(12)),
               child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Icon(Icons.verified_user_outlined, color: Color(0xFF176B68), size: 19),
+                Icon(Icons.verified_user_outlined, color: AppPalette.primary, size: 19),
                 SizedBox(height: 8),
-                Text('Seguimiento transparente', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF264B5D))),
+                Text('Seguimiento transparente', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppPalette.ink)),
                 SizedBox(height: 4),
-                Text('Cada actuación queda registrada en la auditoría.', style: TextStyle(fontSize: 10, color: Color(0xFF6D7D87), height: 1.4)),
+                Text('Cada actuación queda registrada en la auditoría.', style: TextStyle(fontSize: 10, color: AppPalette.muted, height: 1.4)),
               ]),
             ),
           ),
         ],
       );
 
+  /// Gestiona la operación build Main Content.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _buildMainContent() {
     final declarations = _filteredDeclarations();
-    return ListView(
-      padding: EdgeInsets.symmetric(horizontal: MediaQuery.of(context).size.width < 600 ? 16 : 28, vertical: 25),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1540),
+        child: ListView(
+      padding: EdgeInsets.symmetric(
+        horizontal: MediaQuery.of(context).size.width < 600 ? 16 : 30,
+        vertical: MediaQuery.of(context).size.width < 600 ? 18 : 28,
+      ),
       children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_section, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Color(0xFF17394B), letterSpacing: -0.5)),
+            Text(_section, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: AppPalette.ink, letterSpacing: -0.5)),
             const SizedBox(height: 5),
-            Text(_subtitle(), style: const TextStyle(color: Color(0xFF70808A), fontSize: 13, height: 1.5)),
+            Text(_subtitle(), style: const TextStyle(color: AppPalette.muted, fontSize: 13, height: 1.5)),
           ])),
           if (currentUser.role == UserRole.declarant && _section != 'Auditoría' && _section != 'Mi cuenta' && _section != 'Aulas')
             FilledButton.icon(
@@ -207,7 +281,19 @@ class _AppShellState extends State<AppShell> {
             ),
         ]),
         const SizedBox(height: 22),
-        if (_section == 'Resumen') _summaryCards(),
+        if (_section == 'Resumen') ...[
+          if (currentUser.role == UserRole.declarant)
+            _summaryCards(),
+          if (currentUser.role == UserRole.declarant) ...[
+            const SizedBox(height: 18),
+            PersonalSchedulePanel(
+              repository: controller.repository,
+              declarations: controller.declarations,
+              currentUser: currentUser,
+            ),
+          ],
+          if (currentUser.role != UserRole.declarant) _summaryCards(),
+        ],
         if (_section == 'Auditoría') _auditSummary(),
         if (_section == 'Mi cuenta')
           MyAccountPage(user: currentUser, isDemo: controller.isDemo),
@@ -238,7 +324,7 @@ class _AppShellState extends State<AppShell> {
               ],
             );
           }),
-        if (_section != 'Auditoría' && _section != 'Administración' && _section != 'Mi cuenta' && _section != 'Aulas') ...[
+        if (_section == 'Declaraciones' || _section == 'Bandeja de revisión' || _section == 'Recepción RR. HH.') ...[
           const SizedBox(height: 12),
           Row(children: [
             Expanded(
@@ -248,10 +334,10 @@ class _AppShellState extends State<AppShell> {
                   hintText: 'Buscar por nombre, unidad, estado o institución...',
                   prefixIcon: const Icon(Icons.search),
                   filled: true,
-                  fillColor: Colors.white,
-                  isDense: true,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE0E7ED))),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE0E7ED))),
+                  fillColor: AppPalette.surface,
+                  isDense: false,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppPalette.border)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppPalette.border)),
                 ),
               ),
             ),
@@ -265,40 +351,45 @@ class _AppShellState extends State<AppShell> {
             ...declarations.map(_declarationCard),
         ],
       ],
+        ),
+      ),
     );
   }
 
+  /// Gestiona la operación summary Cards.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _summaryCards() {
     final all = controller.declarations;
     late final List<_MetricData> cards;
     switch (currentUser.role) {
       case UserRole.declarant:
         cards = [
-          _MetricData('Mis declaraciones', '${all.length}', Icons.description_outlined, const Color(0xFF176B68)),
-          _MetricData('Borradores', '${all.where((item) => item.state == 'BORRADOR').length}', Icons.edit_note_outlined, const Color(0xFF92702C)),
-          _MetricData('Devueltas', '${all.where((item) => item.state == 'DEVUELTA').length}', Icons.assignment_return_outlined, const Color(0xFFB35F4A)),
-          _MetricData('Pendientes de firma', '${all.where((item) => ['VALIDADA', 'PENDIENTE_FIRMA_DECLARANTE'].contains(item.state)).length}', Icons.draw_outlined, const Color(0xFF4B6D9A)),
-          _MetricData('Finalizadas', '${all.where((item) => item.state == 'FINALIZADA').length}', Icons.check_circle_outline, const Color(0xFF4B8262)),
+          _MetricData('Mis declaraciones', '${all.length}', Icons.description_outlined, AppPalette.primary),
+          _MetricData('Borradores', '${all.where((item) => item.state == 'BORRADOR').length}', Icons.edit_note_outlined, AppPalette.warning),
+          _MetricData('Devueltas', '${all.where((item) => item.state == 'DEVUELTA').length}', Icons.assignment_return_outlined, AppPalette.danger),
+          _MetricData('Pendientes de firma', '${all.where((item) => ['VALIDADA', 'PENDIENTE_FIRMA_DECLARANTE'].contains(item.state)).length}', Icons.draw_outlined, AppPalette.info),
+          _MetricData('Finalizadas', '${all.where((item) => item.state == 'FINALIZADA').length}', Icons.check_circle_outline, AppPalette.success),
         ];
       case UserRole.supervisor:
         cards = [
-          _MetricData('Asignadas a mí', '${all.length}', Icons.description_outlined, const Color(0xFF176B68)),
-          _MetricData('Pendientes de revisión', '${all.where((item) => item.state == 'PENDIENTE_FIRMA_SUPERIOR').length}', Icons.rate_review_outlined, const Color(0xFF4B6D9A)),
-          _MetricData('Aprobadas por mí', '${all.where((item) => ['FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH'].contains(item.state)).length}', Icons.verified_outlined, const Color(0xFF4B8262)),
+          _MetricData('Asignadas a mí', '${all.length}', Icons.description_outlined, AppPalette.primary),
+          _MetricData('Pendientes de revisión', '${all.where((item) => item.state == 'PENDIENTE_FIRMA_SUPERIOR').length}', Icons.rate_review_outlined, AppPalette.info),
+          _MetricData('Aprobadas por mí', '${all.where((item) => ['FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH'].contains(item.state)).length}', Icons.verified_outlined, AppPalette.success),
         ];
       case UserRole.hr:
         cards = [
-          _MetricData('Enviadas a RR. HH.', '${all.where((item) => item.state == 'ENVIADA_A_RRHH').length}', Icons.inbox_outlined, const Color(0xFF4B6D9A)),
-          _MetricData('Recibidas', '${all.where((item) => item.state == 'RECIBIDA_RRHH').length}', Icons.move_to_inbox_outlined, const Color(0xFF92702C)),
-          _MetricData('Finalizadas', '${all.where((item) => item.state == 'FINALIZADA').length}', Icons.check_circle_outline, const Color(0xFF4B8262)),
+          _MetricData('Enviadas a RR. HH.', '${all.where((item) => item.state == 'ENVIADA_A_RRHH').length}', Icons.inbox_outlined, AppPalette.info),
+          _MetricData('Recibidas', '${all.where((item) => item.state == 'RECIBIDA_RRHH').length}', Icons.move_to_inbox_outlined, AppPalette.warning),
+          _MetricData('Finalizadas', '${all.where((item) => item.state == 'FINALIZADA').length}', Icons.check_circle_outline, AppPalette.success),
         ];
       case UserRole.admin:
         cards = [
-          _MetricData('Trámites del sistema', '${all.length}', Icons.description_outlined, const Color(0xFF176B68)),
-          _MetricData('Borradores', '${all.where((item) => item.state == 'BORRADOR').length}', Icons.edit_note_outlined, const Color(0xFF92702C)),
-          _MetricData('En revisión', '${all.where((item) => item.state == 'PENDIENTE_FIRMA_SUPERIOR').length}', Icons.rate_review_outlined, const Color(0xFF4B6D9A)),
-          _MetricData('Devueltas', '${all.where((item) => item.state == 'DEVUELTA').length}', Icons.assignment_return_outlined, const Color(0xFFB35F4A)),
-          _MetricData('Finalizadas', '${all.where((item) => item.state == 'FINALIZADA').length}', Icons.check_circle_outline, const Color(0xFF4B8262)),
+          _MetricData('Trámites del sistema', '${all.length}', Icons.description_outlined, AppPalette.primary),
+          _MetricData('Borradores', '${all.where((item) => item.state == 'BORRADOR').length}', Icons.edit_note_outlined, AppPalette.warning),
+          _MetricData('En revisión', '${all.where((item) => item.state == 'PENDIENTE_FIRMA_SUPERIOR').length}', Icons.rate_review_outlined, AppPalette.info),
+          _MetricData('Devueltas', '${all.where((item) => item.state == 'DEVUELTA').length}', Icons.assignment_return_outlined, AppPalette.danger),
+          _MetricData('Finalizadas', '${all.where((item) => item.state == 'FINALIZADA').length}', Icons.check_circle_outline, AppPalette.success),
         ];
     }
     return LayoutBuilder(builder: (context, constraints) {
@@ -310,17 +401,17 @@ class _AppShellState extends State<AppShell> {
           width: (constraints.maxWidth - (columns - 1) * 12) / columns,
           child: Container(
             padding: const EdgeInsets.all(17),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), border: Border.all(color: const Color(0xFFE5EAEE))),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), border: Border.all(color: AppPalette.border)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Container(width: 37, height: 37, decoration: BoxDecoration(color: card.color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(11)), child: Icon(card.icon, color: card.color, size: 20)),
                 const Spacer(),
-                const Icon(Icons.more_horiz, color: Color(0xFFA7B1B8)),
+                const Icon(Icons.more_horiz, color: AppPalette.muted),
               ]),
               const SizedBox(height: 16),
-              Text(card.value, style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w800, color: Color(0xFF17394B))),
+              Text(card.value, style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w800, color: AppPalette.ink)),
               const SizedBox(height: 3),
-              Text(card.label, style: const TextStyle(color: Color(0xFF75848E), fontSize: 11.5)),
+              Text(card.label, style: const TextStyle(color: AppPalette.muted, fontSize: 11.5)),
             ]),
           ),
         )).toList(),
@@ -328,44 +419,69 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
+  /// Muestra las herramientas para administrar períodos académicos.
+  /// Permite registrar nombre, vigencia y apertura de cada ciclo.
+  /// Presenta los períodos que puede gestionar el administrador.
   Widget _periodAdministrationPanel() => Container(
         padding: const EdgeInsets.all(22),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE1E7EB))),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppPalette.border)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Row(children: [
-            Icon(Icons.calendar_month_outlined, color: Color(0xFF176B68), size: 22),
+            Icon(Icons.calendar_month_outlined, color: AppPalette.primary, size: 22),
             SizedBox(width: 10),
-            Text('Período de declaraciones', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF1D4052))),
+            Text('Período de declaraciones', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppPalette.ink)),
           ]),
           const SizedBox(height: 8),
-          const Text('Las declaraciones nuevas quedan asociadas al período vigente. Cerrar el período impide crear trámites nuevos, pero no elimina ni modifica los existentes.', style: TextStyle(fontSize: 12, color: Color(0xFF6F808B), height: 1.5)),
+          const Text('Registre cada ciclo con sus fechas. Los períodos cerrados siguen disponibles para consultar horarios anteriores, pero no permiten crear nuevas declaraciones.', style: TextStyle(fontSize: 12, color: AppPalette.muted, height: 1.5)),
           const SizedBox(height: 20),
           TextField(
             controller: _periodController,
-            decoration: const InputDecoration(labelText: 'Nombre del período activo', hintText: 'Ej. II Ciclo 2026', border: OutlineInputBorder(), prefixIcon: Icon(Icons.event_note_outlined)),
+            decoration: const InputDecoration(labelText: 'Nombre del período académico', hintText: 'Ej. I Ciclo 2026', border: OutlineInputBorder(), prefixIcon: Icon(Icons.event_note_outlined)),
           ),
+          const SizedBox(height: 12),
+          LayoutBuilder(builder: (context, constraints) {
+            final startField = _periodDateField(_periodStartController, 'Fecha de inicio');
+            final endField = _periodDateField(_periodEndController, 'Fecha de finalización');
+            if (constraints.maxWidth < 480) {
+              return Column(children: [startField, const SizedBox(height: 10), endField]);
+            }
+            return Row(children: [Expanded(child: startField), const SizedBox(width: 10), Expanded(child: endField)]);
+          }),
           const SizedBox(height: 12),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: _periodEnabled,
             onChanged: (value) => setState(() => _periodEnabled = value),
-            title: const Text('Período abierto para nuevas declaraciones', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+            title: const Text('Disponible para nuevas declaraciones', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
             subtitle: const Text('Cuando se cierra, los profesores no pueden crear borradores nuevos.', style: TextStyle(fontSize: 11)),
           ),
           const SizedBox(height: 16),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              onPressed: _savePeriod,
-              icon: const Icon(Icons.save_outlined),
-              label: const Text('Guardar período'),
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (_editingPeriodId.isNotEmpty) ...[
+                OutlinedButton.icon(
+                  onPressed: () => setState(() {
+                    _editingPeriodId = '';
+                    _periodController.clear();
+                    _periodStartController.clear();
+                    _periodEndController.clear();
+                    _periodEnabled = false;
+                  }),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Nuevo período'),
+                ),
+                const SizedBox(width: 8),
+              ],
+              FilledButton.icon(
+                onPressed: _savePeriod,
+                icon: const Icon(Icons.save_outlined),
+                label: Text(_editingPeriodId.isEmpty ? 'Registrar período' : 'Guardar cambios'),
+              ),
+            ],
           ),
-          const SizedBox(height: 22),
-          const Text('Períodos registrados', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF1D4052))),
-          const SizedBox(height: 8),
           const SizedBox(height: 24),
-          const Text('Catálogo de unidades', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF1D4052))),
+          const Text('Catálogo de unidades', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppPalette.ink)),
           const SizedBox(height: 8),
           Row(children: [
             Expanded(child: TextField(controller: _unitController, decoration: const InputDecoration(labelText: 'Nueva unidad académica o administrativa', border: OutlineInputBorder(), prefixIcon: Icon(Icons.account_balance_outlined)))),
@@ -383,6 +499,8 @@ class _AppShellState extends State<AppShell> {
             },
           ),
           const SizedBox(height: 24),
+          const Text('Períodos registrados', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppPalette.ink)),
+          const SizedBox(height: 8),
           FutureBuilder<List<Map<String, dynamic>>>(
             future: controller.repository.listPeriods(),
             builder: (context, snapshot) {
@@ -395,15 +513,21 @@ class _AppShellState extends State<AppShell> {
                 final enabled = period['active'] == true;
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(enabled ? Icons.event_available : Icons.event_busy, color: enabled ? const Color(0xFF176B68) : const Color(0xFF8A969E)),
+                  leading: Icon(enabled ? Icons.event_available : Icons.event_busy, color: enabled ? AppPalette.primary : AppPalette.muted),
                   title: Text(name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
-                  subtitle: Text(enabled ? 'Abierto para nuevas declaraciones' : 'Cerrado', style: const TextStyle(fontSize: 11)),
+                  subtitle: Text(
+                    '${(period['startDate'] ?? 'Sin fecha').toString()} al ${(period['endDate'] ?? 'Sin fecha').toString()} · ${enabled ? 'Disponible para declaraciones' : 'Solo consulta histórica'}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
                   trailing: TextButton(
                     onPressed: () => setState(() {
+                      _editingPeriodId = (period['id'] ?? period['periodId'] ?? '').toString();
                       _periodController.text = name;
+                      _periodStartController.text = (period['startDate'] ?? '').toString();
+                      _periodEndController.text = (period['endDate'] ?? '').toString();
                       _periodEnabled = enabled;
                     }),
-                    child: const Text('Editar / activar'),
+                    child: const Text('Editar'),
                   ),
                 );
               }).toList());
@@ -412,6 +536,42 @@ class _AppShellState extends State<AppShell> {
         ]),
       );
 
+  /// Gestiona la operación period Date Field.
+  /// Prepara o transforma los valores que necesita la presentación.
+  /// Devuelve el texto, color o dato visual utilizado por la interfaz.
+  Widget _periodDateField(TextEditingController controller, String label) => TextField(
+        controller: controller,
+        readOnly: true,
+        onTap: () => _pickPeriodDate(controller, label),
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: 'AAAA-MM-DD',
+          border: const OutlineInputBorder(),
+          prefixIcon: const Icon(Icons.calendar_month_outlined),
+        ),
+      );
+
+  /// Gestiona la operación pick Period Date.
+  /// Prepara o transforma los valores que necesita la presentación.
+  /// Devuelve el texto, color o dato visual utilizado por la interfaz.
+  Future<void> _pickPeriodDate(TextEditingController controller, String label) async {
+    final current = DateTime.tryParse(controller.text) ?? DateTime.now();
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: current,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2045),
+      helpText: label,
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      controller.text = '${selected.year.toString().padLeft(4, '0')}-${selected.month.toString().padLeft(2, '0')}-${selected.day.toString().padLeft(2, '0')}';
+    });
+  }
+
+  /// Guarda una unidad académica o administrativa nueva.
+  /// Comprueba que el nombre indicado sea válido.
+  /// Actualiza las opciones disponibles en los perfiles y formularios.
   Future<void> _saveUnit() async {
     try {
       await controller.repository.addUnit(_unitController.text);
@@ -423,37 +583,67 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Valida y guarda el período configurado por administración.
+  /// Comprueba nombre y fechas antes de ejecutar la operación.
+  /// Actualiza la lista de períodos después de guardar.
   Future<void> _savePeriod() async {
     try {
-      await controller.updateActivePeriod(_periodController.text, _periodEnabled);
-      if (mounted) setState(() {});
-      if (mounted) _showMessage('Configuración del período guardada.');
+      await controller.updatePeriod(
+        id: _editingPeriodId,
+        name: _periodController.text,
+        startDate: _periodStartController.text,
+        endDate: _periodEndController.text,
+        acceptingDeclarations: _periodEnabled,
+      );
+      if (!mounted) return;
+      setState(() {
+        _editingPeriodId = '';
+        _periodController.clear();
+        _periodStartController.clear();
+        _periodEndController.clear();
+        _periodEnabled = false;
+      });
+      _showMessage('Período académico guardado.');
     } catch (error) {
       if (mounted) _showMessage(_cleanError(error), isError: true);
     }
   }
 
+  /// Gestiona la operación audit Summary.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _auditSummary() {
     final events = controller.declarations.expand((item) => item.events).toList()
       ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
     return Container(
       padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), border: Border.all(color: const Color(0xFFE1E7EB))),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), border: Border.all(color: AppPalette.border)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Actividad reciente', style: TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF1D4052))),
+        const Text('Actividad reciente', style: TextStyle(fontWeight: FontWeight.w800, color: AppPalette.ink)),
         const SizedBox(height: 12),
         if (events.isEmpty) const Text('Todavía no hay eventos registrados.'),
         ...events.take(30).map((event) => ListTile(
           contentPadding: EdgeInsets.zero,
-          leading: const CircleAvatar(backgroundColor: Color(0xFFE6F3F1), child: Icon(Icons.history, color: Color(0xFF176B68), size: 19)),
+          leading: const CircleAvatar(backgroundColor: AppPalette.primarySoft, child: Icon(Icons.history, color: AppPalette.primary, size: 19)),
           title: Text(event.event, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
           subtitle: Text('${event.userName} · ${_dateLabel(event.dateTime)} · Versión ${event.version}', style: const TextStyle(fontSize: 11)),
-          trailing: Text('${event.previousState.isEmpty ? '—' : event.previousState}\n↓ ${event.newState}', textAlign: TextAlign.end, style: const TextStyle(fontSize: 9, color: Color(0xFF75848E))),
+          trailing: SizedBox(
+            width: 180,
+            child: DeclarationStatusTransition(
+              previousState: event.previousState,
+              newState: event.newState,
+              compact: true,
+              vertical: true,
+            ),
+          ),
         )),
       ]),
     );
   }
 
+  /// Filtra las declaraciones según búsqueda y condiciones actuales.
+  /// Considera los textos, estados y permisos del usuario.
+  /// Devuelve los trámites que deben aparecer en la lista.
   List<Declaration> _filteredDeclarations() {
     Iterable<Declaration> items = controller.declarations;
     if (_section == 'Bandeja de revisión') {
@@ -466,6 +656,7 @@ class _AppShellState extends State<AppShell> {
         final text = [
           item.ownerName,
           item.unit,
+          StatusLabels.forState(item.state),
           item.state,
           item.identification,
           ...item.appointments.map((entry) => entry.workplace),
@@ -476,14 +667,16 @@ class _AppShellState extends State<AppShell> {
     return items.toList();
   }
 
+  /// Construye la tarjeta de resumen de una declaración.
+  /// Muestra datos básicos, estado y acciones autorizadas.
+  /// Permite abrir el detalle del trámite seleccionado.
   Widget _declarationCard(Declaration declaration) {
-    final color = _stateColor(declaration.state);
     final title = declaration.appointments.isEmpty
         ? 'Declaración de ${declaration.ownerName}'
         : declaration.appointments.first.workplace;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), border: Border.all(color: const Color(0xFFE2E8EC))),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), border: Border.all(color: AppPalette.border)),
       child: InkWell(
         borderRadius: BorderRadius.circular(15),
         onTap: () => _openDetail(declaration),
@@ -491,14 +684,14 @@ class _AppShellState extends State<AppShell> {
           padding: const EdgeInsets.all(17),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Container(width: 42, height: 42, decoration: BoxDecoration(color: const Color(0xFFE9F3F2), borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.description_outlined, color: Color(0xFF176B68))),
+              Container(width: 42, height: 42, decoration: BoxDecoration(color: AppPalette.primarySoft, borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.description_outlined, color: AppPalette.primary)),
               const SizedBox(width: 12),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF17394B))),
+                Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppPalette.ink)),
                 const SizedBox(height: 4),
-                Text('${declaration.ownerName} · ${declaration.unit}', style: const TextStyle(color: Color(0xFF71818B), fontSize: 11.5)),
+                Text('${declaration.ownerName} · ${declaration.unit}', style: const TextStyle(color: AppPalette.muted, fontSize: 11.5)),
               ])),
-              _StatePill(state: declaration.state, color: color),
+              DeclarationStatusChip(state: declaration.state, compact: true),
             ]),
             const SizedBox(height: 15),
             Wrap(spacing: 18, runSpacing: 8, children: [
@@ -512,8 +705,8 @@ class _AppShellState extends State<AppShell> {
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: const Color(0xFFFFF4EB), borderRadius: BorderRadius.circular(9)),
-                child: Text('Observación pendiente: ${declaration.returnObservation}', style: const TextStyle(color: Color(0xFF9D5336), fontSize: 11.5)),
+                decoration: BoxDecoration(color: AppPalette.warningSoft, borderRadius: BorderRadius.circular(9)),
+                child: Text('Observación pendiente: ${declaration.returnObservation}', style: const TextStyle(color: AppPalette.warning, fontSize: 11.5)),
               ),
             ],
             const SizedBox(height: 11),
@@ -524,36 +717,48 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  /// Construye los datos complementarios que acompañan una declaración.
+  /// Presenta información como versión, fecha, rol o nombramientos.
+  /// Devuelve el conjunto visual que acompaña la tarjeta.
   Widget _metadata(IconData icon, String text) => Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 14, color: const Color(0xFF87949D)),
+        Icon(icon, size: 14, color: AppPalette.muted),
         const SizedBox(width: 5),
-        Text(text, style: const TextStyle(color: Color(0xFF6F808B), fontSize: 10.5)),
+        Text(text, style: const TextStyle(color: AppPalette.muted, fontSize: 10.5)),
       ]);
 
+  /// Muestra una explicación cuando no hay datos para presentar.
+  /// Adapta el mensaje al contenido que falta o al filtro aplicado.
+  /// Ayuda a entender por qué la sección está vacía.
   Widget _emptyState() => Container(
         padding: const EdgeInsets.symmetric(vertical: 45, horizontal: 20),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), border: Border.all(color: const Color(0xFFE2E8EC))),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), border: Border.all(color: AppPalette.border)),
         child: Column(children: [
-          Container(width: 65, height: 65, decoration: const BoxDecoration(color: Color(0xFFEAF3F2), shape: BoxShape.circle), child: const Icon(Icons.inbox_outlined, size: 31, color: Color(0xFF176B68))),
+          Container(width: 65, height: 65, decoration: const BoxDecoration(color: AppPalette.primarySoft, shape: BoxShape.circle), child: const Icon(Icons.inbox_outlined, size: 31, color: AppPalette.primary)),
           const SizedBox(height: 15),
-          const Text('No hay declaraciones para mostrar', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF294959))),
+          const Text('No hay declaraciones para mostrar', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppPalette.ink)),
           const SizedBox(height: 6),
-          const Text('Cuando existan trámites asociados a esta sección, aparecerán aquí.', style: TextStyle(color: Color(0xFF75848E), fontSize: 12), textAlign: TextAlign.center),
+          const Text('Cuando existan trámites asociados a esta sección, aparecerán aquí.', style: TextStyle(color: AppPalette.muted, fontSize: 12), textAlign: TextAlign.center),
         ]),
       );
 
+  /// Construye el texto secundario de una sección.
+  /// Combina los datos necesarios para explicar el contenido mostrado.
+  /// Devuelve una descripción breve para la interfaz.
   String _subtitle() => switch (_section) {
-        'Resumen' => 'Vista general del estado de las declaraciones y de las tareas pendientes.',
+        'Resumen' => currentUser.role == UserRole.declarant ? 'Consulte su horario semanal y cambie de período académico.' : 'Vista general del estado de los trámites y las tareas pendientes.',
         'Declaraciones' => currentUser.role == UserRole.declarant ? 'Consulte, complete y dé seguimiento a sus trámites.' : 'Consulte los trámites disponibles para su rol.',
         'Bandeja de revisión' => 'Revise las declaraciones asignadas, apruebe o devuelva con una observación.',
         'Recepción RR. HH.' => 'Registre la recepción administrativa y cierre los trámites aprobados.',
         'Administración' => 'Configure el período y gestione los perfiles habilitados en el sistema.',
         'Auditoría' => 'Historial cronológico de las acciones registradas en los trámites visibles.',
         'Mi cuenta' => 'Consulte sus datos y cambie su contraseña de acceso.',
-        'Aulas' => currentUser.role == UserRole.admin ? 'Registre aulas, configure horarios semanales y revise solicitudes de uso.' : 'Consulte las aulas de su sede y solicite horarios semanales de uso.',
+        'Aulas' => currentUser.role == UserRole.admin ? 'Administre el catálogo y consulte la agenda semanal de cada aula.' : 'Consulte la agenda semanal y la disponibilidad de las aulas de su sede.',
         _ => '',
       };
 
+  /// Gestiona la operación create Declaration.
+  /// Organiza los controles y los datos que requiere esta sección.
+  /// Mantiene la presentación alineada con los valores y permisos actuales.
   Future<void> _createDeclaration() async {
     final draft = await Navigator.of(context).push<Declaration>(MaterialPageRoute(builder: (_) => DeclarationFormPage(initialUser: currentUser, repository: controller.repository)));
     if (draft == null || !mounted) return;
@@ -566,6 +771,9 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Abre el detalle de la declaración seleccionada.
+  /// Entrega el trámite y las acciones correspondientes a su estado.
+  /// Permite consultar seguimiento, firmas y versiones.
   Future<void> _openDetail(Declaration declaration) async {
     await showDialog<void>(
       context: context,
@@ -574,31 +782,36 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  /// Muestra un mensaje temporal sobre el resultado de una acción.
+  /// Distingue los avisos informativos de los errores.
+  /// Permite comunicar lo ocurrido sin modificar el contenido del trámite.
   void _showMessage(String message, {bool isError = false}) {
     AppMessage.show(context, message, isError: isError);
   }
 
+  /// Prepara un error técnico para mostrarlo de forma comprensible.
+  /// Elimina prefijos o detalles redundantes del mensaje recibido.
+  /// Devuelve el texto usado por los avisos de la interfaz.
   String _cleanError(Object error) => error.toString().replaceFirst('Exception: ', '');
 
+  /// Formatea una fecha para mostrarla en la interfaz.
+  /// Interpreta el valor almacenado y aplica el formato esperado.
+  /// Devuelve la etiqueta visible del período o del trámite.
   String _dateLabel(String value) {
     final date = DateTime.tryParse(value);
     if (date == null) return value.isEmpty ? 'Sin fecha' : value;
     return '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
   }
 
-  Color _stateColor(String state) => switch (state) {
-        'BORRADOR' => const Color(0xFF9A782B),
-        'VALIDADA' || 'PENDIENTE_FIRMA_DECLARANTE' => const Color(0xFF3E7597),
-        'FIRMADA_POR_DECLARANTE' || 'PENDIENTE_FIRMA_SUPERIOR' => const Color(0xFF4F6CA5),
-        'DEVUELTA' => const Color(0xFFB55D47),
-        'FIRMADA_POR_SUPERIOR' || 'ENVIADA_A_RRHH' || 'RECIBIDA_RRHH' => const Color(0xFF347D77),
-        'FINALIZADA' => const Color(0xFF3C815A),
-        'ANULADA' => const Color(0xFF747F87),
-        _ => const Color(0xFF747F87),
-      };
 }
 
+/// Agrupa los datos mostrados en una tarjeta de resumen.
+/// Contiene el título, el valor y la apariencia de la métrica.
+/// Facilita construir indicadores con un estilo uniforme.
 class _MetricData {
+  /// Crea una instancia de _MetricData.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const _MetricData(this.label, this.value, this.icon, this.color);
   final String label;
   final String value;
@@ -606,15 +819,3 @@ class _MetricData {
   final Color color;
 }
 
-class _StatePill extends StatelessWidget {
-  const _StatePill({required this.state, required this.color});
-  final String state;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(30)),
-        child: Text(state.replaceAll('_', ' '), style: TextStyle(color: color, fontSize: 9.5, fontWeight: FontWeight.w800)),
-      );
-}

@@ -1,9 +1,15 @@
-/// Roles habilitados dentro del sistema.
+/// Representa los roles disponibles en DeclaraHorario.
+/// Distingue las funciones de profesor, superior, RR. HH. y administración.
+/// Se utiliza para comprobar permisos y presentar las acciones permitidas.
 enum UserRole { declarant, supervisor, hr, admin }
 
-/// Extiende los roles con su etiqueta visible en español.
+/// Agrega etiquetas legibles a los roles del sistema.
+/// Convierte los valores internos de cada rol en textos para la interfaz.
+/// Evita mostrar nombres técnicos a la persona usuaria.
 extension UserRoleText on UserRole {
-  /// Devuelve el nombre del rol que se muestra en pantalla.
+  /// Devuelve el nombre visible del rol de usuario.
+  /// Selecciona la etiqueta en español correspondiente al valor interno.
+  /// Permite mostrar el rol sin exponer su identificador técnico.
   String get label {
     switch (this) {
       case UserRole.declarant:
@@ -18,8 +24,13 @@ extension UserRoleText on UserRole {
   }
 }
 
-/// Datos de la sesión, incluida la sede asignada en el perfil institucional.
+/// Representa el perfil de una persona usuaria autenticada.
+/// Contiene identidad, rol, sede, unidad y superior asignado.
+/// Proporciona los datos que se utilizan para aplicar permisos.
 class AppUser {
+  /// Crea una instancia de AppUser.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const AppUser({
     required this.uid,
     required this.email,
@@ -42,13 +53,13 @@ class AppUser {
   final String phone;
   final String supervisorUid;
 
-  /// Identificador estable de la sede, por ejemplo `sur` o `pacifico`.
   final String campusId;
 
-  /// Nombre que se muestra al usuario; se obtiene de su perfil autorizado.
   final String campusName;
 
-  /// Convierte el documento de perfil de Firestore en un usuario.
+  /// Construye el modelo a partir de un mapa de datos guardados.
+  /// Convierte los valores recibidos a los tipos que utiliza la aplicación.
+  /// Devuelve una instancia lista para el resto de las capas.
   factory AppUser.fromMap(String uid, Map<String, dynamic> data) {
     return AppUser(
       uid: uid,
@@ -64,7 +75,9 @@ class AppUser {
     );
   }
 
-  /// Convierte únicamente roles conocidos; nunca asigna un rol por defecto.
+  /// Interpreta el texto guardado para identificar el rol del usuario.
+  /// Normaliza valores antiguos o equivalentes del perfil.
+  /// Devuelve el rol usado para comprobar permisos.
   static UserRole _parseRole(String? value) {
     switch (value?.trim().toLowerCase()) {
       case 'declarant':

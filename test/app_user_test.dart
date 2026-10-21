@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:declarahorario/models/app_user.dart';
 
+  /// Registra las pruebas de lectura del perfil y sus permisos.
 void main() {
   group('Perfil de usuario y sede', () {
     test('lee el identificador y el nombre de la sede del perfil', () {

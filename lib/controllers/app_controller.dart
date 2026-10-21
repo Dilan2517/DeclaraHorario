@@ -3,20 +3,25 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/app_config.dart';
+import '../core/status_labels.dart';
 import '../models/app_user.dart';
 import '../models/declaration.dart';
 import '../services/auth_service.dart';
 import '../services/declaration_repository.dart';
-import '../services/validation_service.dart';
 import '../services/signature_integrity_service.dart';
-
-part 'declaration_actions.dart';
-part 'signature_actions.dart';
-part 'review_actions.dart';
+import '../services/validation_service.dart';
 part 'admin_actions.dart';
+part 'declaration_actions.dart';
+part 'review_actions.dart';
+part 'signature_actions.dart';
 
-/// Controla la sesión, las declaraciones y las transiciones del trámite.
+/// Define la lógica compartida del controlador de DeclaraHorario.
+/// Coordina la sesión, las declaraciones y las transiciones del trámite.
+/// Proporciona validaciones y utilidades a las acciones de cada rol.
 abstract class AppControllerBase extends ChangeNotifier {
+  /// Crea una instancia de AppControllerBase.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   AppControllerBase({required this.authService, required this.repository});
 
   final AuthService authService;
@@ -32,15 +37,23 @@ abstract class AppControllerBase extends ChangeNotifier {
   bool periodActive = !AppConfig.useFirebase;
   StreamSubscription<List<Declaration>>? _declarationSubscription;
 
+  /// Indica la condición representada por isDemo.
+  /// Evalúa los datos y el estado actuales del objeto.
+  /// Devuelve un valor que se utiliza en las validaciones o en la interfaz.
   bool get isDemo => !AppConfig.useFirebase;
 
+  /// Libera los recursos utilizados por el componente.
+  /// Cierra controladores y suscripciones que ya no se necesitan.
+  /// Evita mantener recursos activos cuando se abandona la pantalla.
   @override
   void dispose() {
     _declarationSubscription?.cancel();
     super.dispose();
   }
 
-  /// Inicia sesión y carga los trámites que la persona puede consultar.
+  /// Inicia una sesión con las credenciales o el rol de prueba recibido.
+  /// Comprueba los datos de acceso mediante el servicio correspondiente.
+  /// Devuelve el usuario autenticado o informa el motivo del rechazo.
   Future<void> signIn(
     String email,
     String password,
@@ -53,7 +66,8 @@ abstract class AppControllerBase extends ChangeNotifier {
       user = await authService.signIn(email, password, demoRole);
       final period = await repository.getActivePeriod();
       activePeriod = (period['name'] ?? AppConfig.demoPeriod).toString();
-      periodActive = period['active'] == true;
+      final availablePeriods = await repository.listPeriods(acceptingOnly: true);
+      periodActive = availablePeriods.isNotEmpty || period['active'] == true;
       await refresh();
       await _declarationSubscription?.cancel();
       _declarationSubscription = repository.watchFor(user!).listen(
@@ -69,7 +83,9 @@ abstract class AppControllerBase extends ChangeNotifier {
     }
   }
 
-  /// Cierra la sesión actual y limpia los datos de pantalla.
+  /// Cierra la sesión de la persona usuaria actual.
+  /// Ejecuta la operación en el servicio de autenticación configurado.
+  /// Permite limpiar el estado de acceso en la aplicación.
   Future<void> signOut() async {
     await _declarationSubscription?.cancel();
     _declarationSubscription = null;
@@ -80,7 +96,9 @@ abstract class AppControllerBase extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Actualiza la lista de declaraciones del usuario autenticado.
+  /// Actualiza las declaraciones y los datos vinculados a la sesión.
+  /// Comprueba que haya una persona usuaria activa antes de consultar.
+  /// Notifica a la interfaz cuando la información se actualiza.
   Future<void> refresh() async {
     final currentUser = user;
     if (currentUser == null) return;
@@ -88,21 +106,9 @@ abstract class AppControllerBase extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Cambia el período activo; la acción se limita al rol administrador.
-  /// Crea un borrador inicial asociado al usuario autenticado.
-  /// Actualiza el contenido de un borrador que todavía no ha sido firmado.
-  /// Crea una versión nueva conservando como historial la versión devuelta.
-  /// Ejecuta las reglas de horario y marca la declaración como validada si no hay errores.
-  /// Prepara una declaración validada para la firma de la persona declarante.
-  /// Registra la confirmación explícita de la persona declarante.
-  /// Remite al superior una versión ya firmada por la persona declarante.
-  /// Aprueba y registra la firma interna del superior jerárquico.
-  /// Devuelve la declaración al usuario con una observación obligatoria.
-  /// Envía la declaración firmada por ambas partes a la bandeja administrativa.
-  /// Marca como recibida una declaración enviada a Recursos Humanos.
-  /// Finaliza el trámite que ya fue recibido por Recursos Humanos.
-  /// Anula un trámite desde la administración, dejando registro en auditoría.
-  /// Guarda la URL del PDF final en la auditoría de la declaración.
+  /// Cambia una declaración al estado indicado.
+  /// Prepara el responsable y los datos de auditoría de la transición.
+  /// Guarda el nuevo estado junto con el evento correspondiente.
   Future<void> _transition(
     Declaration declaration,
     String newState,
@@ -128,6 +134,9 @@ abstract class AppControllerBase extends ChangeNotifier {
     await _save(updated);
   }
 
+  /// Guarda una declaración en el repositorio configurado.
+  /// Aplica la persistencia correspondiente al modo de ejecución.
+  /// Actualiza la colección visible y notifica los cambios.
   Future<void> _save(Declaration declaration) async {
     errorMessage = null;
     try {
@@ -140,6 +149,9 @@ abstract class AppControllerBase extends ChangeNotifier {
     }
   }
 
+  /// Construye el registro de una firma para una versión.
+  /// Incluye identidad, fecha, tipo de firma e información de integridad.
+  /// Devuelve el registro que se incorpora al trámite.
   SignatureRecord _createSignature(
     Declaration declaration,
     AppUser currentUser,
@@ -157,6 +169,9 @@ abstract class AppControllerBase extends ChangeNotifier {
     );
   }
 
+  /// Construye un evento de auditoría para el trámite.
+  /// Incluye actor, versión, estados y observación cuando corresponde.
+  /// Devuelve el evento que conserva la trazabilidad.
   AuditEvent _event(
     String eventName,
     AppUser actor,
@@ -176,24 +191,54 @@ abstract class AppControllerBase extends ChangeNotifier {
         observation: observation,
       );
 
+  /// Obtiene la persona usuaria de la sesión actual.
+  /// Rechaza la operación cuando no existe una sesión válida.
+  /// Devuelve el perfil que utiliza el controlador para comprobar permisos.
   AppUser _requireUser() {
     final current = user;
     if (current == null) throw Exception('Debe iniciar sesión.');
     return current;
   }
 
+  /// Comprueba que la declaración pertenezca al usuario actual.
+  /// Compara el identificador del propietario con la sesión activa.
+  /// Interrumpe la operación cuando el trámite pertenece a otra persona.
   void _requireOwner(Declaration declaration, AppUser currentUser) {
     if (declaration.ownerUid != currentUser.uid) {
       throw Exception('La declaración no pertenece a la persona autenticada.');
     }
   }
 
-  void _requireState(Declaration declaration, String state) {
-    if (declaration.state != state) {
-      throw Exception('La acción requiere el estado $state. Estado actual: ${declaration.state}.');
+  /// Comprueba el rol, la sede, la unidad y la asignación del superior.
+  /// Compara los datos del trámite con el perfil autenticado.
+  /// Impide actuar sobre declaraciones fuera de su responsabilidad.
+  void _requireSupervisorScope(Declaration declaration, AppUser currentUser) {
+    if (currentUser.role != UserRole.supervisor) {
+      throw Exception('Esta acción requiere el rol de superior jerárquico.');
+    }
+    if (declaration.supervisorUid != currentUser.uid) {
+      throw Exception('Esta declaración no está asignada a su usuario.');
+    }
+    if (declaration.campusId != currentUser.campusId) {
+      throw Exception('La declaración pertenece a otra sede.');
+    }
+    if (currentUser.unit.trim().isEmpty || declaration.unit.trim() != currentUser.unit.trim()) {
+      throw Exception('Solo puede gestionar declaraciones de su unidad asignada.');
     }
   }
 
+  /// Comprueba que la declaración tenga el estado requerido.
+  /// Compara el estado actual con la condición de la acción.
+  /// Rechaza transiciones que no corresponden al flujo permitido.
+  void _requireState(Declaration declaration, String state) {
+    if (declaration.state != state) {
+      throw Exception("Esta acción requiere el estado ${StatusLabels.forState(state)}. Estado actual: ${StatusLabels.forState(declaration.state)}.");
+    }
+  }
+
+  /// Determina la persona o área responsable según el estado.
+  /// Interpreta el estado actual del trámite.
+  /// Devuelve la etiqueta utilizada para mostrar la responsabilidad.
   String _responsibleFor(String state) {
     switch (state) {
       case 'BORRADOR':
@@ -217,6 +262,9 @@ abstract class AppControllerBase extends ChangeNotifier {
     }
   }
 
+  /// Prepara un error técnico para mostrarlo de forma comprensible.
+  /// Elimina prefijos o detalles redundantes del mensaje recibido.
+  /// Devuelve el texto usado por los avisos de la interfaz.
   String _cleanError(Object error) {
     final value = error.toString();
     return value.startsWith('Exception: ')
@@ -225,8 +273,13 @@ abstract class AppControllerBase extends ChangeNotifier {
   }
 }
 
-/// Fachada pública utilizada por las vistas; las acciones se agrupan por responsabilidad.
+/// Reúne las acciones utilizadas por las pantallas de la aplicación.
+/// Combina las operaciones de declaraciones, firmas, revisión y administración.
+/// Expone un controlador único para manejar el flujo de trabajo.
 class AppController extends AppControllerBase
     with DeclarationActions, SignatureActions, ReviewActions, AdminActions {
+  /// Crea una instancia de AppController.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   AppController({required super.authService, required super.repository});
 }

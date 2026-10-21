@@ -1,10 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../core/app_theme.dart';
 import '../services/declaration_repository.dart';
 import '../widgets/app_message.dart';
 
-/// Permite al administrador gestionar perfiles, roles y sedes de las cuentas.
+/// Presenta la administración de perfiles y roles.
+/// Permite asignar sede, unidad, superior y estado de acceso.
+/// Mantiene las cuentas organizadas según las reglas del sistema.
 class UserManagementPanel extends StatefulWidget {
+  /// Crea una instancia de UserManagementPanel.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const UserManagementPanel({
     super.key,
     required this.repository,
@@ -16,10 +23,16 @@ class UserManagementPanel extends StatefulWidget {
   final bool isDemo;
   final String currentUid;
 
+  /// Crea el objeto que administra el estado del componente.
+  /// Asocia la pantalla con la clase que controla sus cambios.
+  /// Devuelve la instancia de estado que utilizará Flutter.
   @override
   State<UserManagementPanel> createState() => _UserManagementPanelState();
 }
 
+/// Controla la búsqueda, edición y creación de perfiles.
+/// Filtra superiores por sede y unidad y valida los datos del usuario.
+/// Envía los cambios al repositorio y muestra sus resultados.
 class _UserManagementPanelState extends State<UserManagementPanel> {
   static const List<Map<String, String>> _campuses = [
     {'id': 'sur', 'name': 'Sede del Sur'},
@@ -31,25 +44,34 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
   String _searchTerm = '';
   bool _saving = false;
 
+  /// Inicializa el estado del componente al crearse.
+  /// Prepara los controladores y las consultas que necesita la pantalla.
+  /// Deja el widget listo para cargar y mostrar los datos.
   @override
   void initState() {
     super.initState();
     _profilesFuture = widget.repository.listUserProfiles();
   }
 
+  /// Libera los recursos utilizados por el componente.
+  /// Cierra controladores y suscripciones que ya no se necesitan.
+  /// Evita mantener recursos activos cuando se abandona la pantalla.
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
   }
 
+  /// Construye la interfaz visual del componente.
+  /// Organiza los elementos, datos y acciones que corresponden a la pantalla.
+  /// Devuelve los widgets que Flutter presenta a la persona usuaria.
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(22),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFE1E7EB)),
+          border: Border.all(color: AppPalette.border),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -57,7 +79,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
             const Row(
               children: [
                 Icon(Icons.manage_accounts_outlined,
-                    color: Color(0xFF176B68), size: 22),
+                    color: AppPalette.primary, size: 22),
                 SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -65,7 +87,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF1D4052),
+                      color: AppPalette.ink,
                     ),
                   ),
                 ),
@@ -75,7 +97,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
             const Text(
               'Administre roles, sede asignada y acceso a DeclaraHorario.',
               style: TextStyle(
-                  fontSize: 12, color: Color(0xFF6F808B), height: 1.5),
+                  fontSize: 12, color: AppPalette.muted, height: 1.5),
             ),
             const SizedBox(height: 16),
             if (widget.isDemo)
@@ -83,13 +105,13 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(13),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF0F7F6),
+                  color: AppPalette.primarySoft,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Text(
                   'La gestión de perfiles está disponible con Firebase. En modo demostración, los usuarios son simulados.',
                   style: TextStyle(
-                      fontSize: 12, height: 1.5, color: Color(0xFF27645F)),
+                      fontSize: 12, height: 1.5, color: AppPalette.primary),
                 ),
               )
             else ...[
@@ -135,7 +157,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
               const SizedBox(height: 10),
               const Text(
                 'Cree la cuenta de acceso y configure sus permisos desde esta pantalla.',
-                style: TextStyle(fontSize: 11, color: Color(0xFF71818B)),
+                style: TextStyle(fontSize: 11, color: AppPalette.muted),
               ),
               const SizedBox(height: 14),
               FutureBuilder<List<Map<String, dynamic>>>(
@@ -154,7 +176,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                         Text(
                           'No se pudieron consultar los perfiles. Revise los permisos de Firestore.',
                           style: const TextStyle(
-                              color: Colors.redAccent, fontSize: 12),
+                              color: AppPalette.danger, fontSize: 12),
                         ),
                         Align(
                           alignment: Alignment.centerRight,
@@ -192,6 +214,9 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
         ),
       );
 
+  /// Comprueba si un perfil coincide con el texto de búsqueda.
+  /// Compara los campos disponibles para localizar la cuenta.
+  /// Devuelve si el perfil debe mantenerse en la lista filtrada.
   bool _matchesSearch(Map<String, dynamic> profile) {
     if (_searchTerm.isEmpty) return true;
     final searchText = [
@@ -205,6 +230,9 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     return searchText.contains(_searchTerm);
   }
 
+  /// Construye la tarjeta de un perfil de usuario.
+  /// Muestra nombre, rol, sede, unidad y estado de acceso.
+  /// Incluye la acción de edición disponible para administración.
   Widget _profileCard(Map<String, dynamic> profile) {
     final name =
         (profile['name'] ?? profile['displayName'] ?? 'Usuario sin nombre')
@@ -223,18 +251,18 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
       margin: const EdgeInsets.only(bottom: 9),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       decoration: BoxDecoration(
-        color: const Color(0xFFF9FBFC),
+        color: AppPalette.surfaceAlt,
         borderRadius: BorderRadius.circular(11),
-        border: Border.all(color: const Color(0xFFE3E9ED)),
+        border: Border.all(color: AppPalette.border),
       ),
       child: Row(
         children: [
           CircleAvatar(
             backgroundColor:
-                active ? const Color(0xFFE5F2F0) : const Color(0xFFF7E7E7),
+                active ? AppPalette.primarySoft : AppPalette.dangerSoft,
             child: Icon(
               active ? Icons.person_outline : Icons.person_off_outlined,
-              color: active ? const Color(0xFF176B68) : Colors.redAccent,
+              color: active ? AppPalette.primary : AppPalette.danger,
             ),
           ),
           const SizedBox(width: 10),
@@ -246,21 +274,21 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                     style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF244758))),
+                        color: AppPalette.ink)),
                 const SizedBox(height: 3),
                 Text(email.isEmpty ? 'Sin correo en el perfil' : email,
                     style: const TextStyle(
-                        fontSize: 11, color: Color(0xFF71818B))),
+                        fontSize: 11, color: AppPalette.muted)),
                 const SizedBox(height: 4),
                 Text('$campus · ${_roleLabel(role)}',
                     style: const TextStyle(
-                        fontSize: 10.5, color: Color(0xFF176B68))),
+                        fontSize: 10.5, color: AppPalette.primary)),
                 const SizedBox(height: 4),
                 Text(active ? 'Acceso activo' : 'Acceso desactivado',
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
-                      color: active ? const Color(0xFF267448) : Colors.redAccent,
+                      color: active ? AppPalette.success : AppPalette.danger,
                     )),
               ],
             ),
@@ -276,15 +304,22 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     );
   }
 
-  List<Map<String, dynamic>> _supervisorsForCampus(
+  /// Filtra los superiores disponibles para una asignación.
+  /// Exige que coincidan la sede, la unidad y el estado activo.
+  /// Devuelve las opciones válidas para el selector del perfil.
+  List<Map<String, dynamic>> _supervisorsForAssignment(
     List<Map<String, dynamic>> profiles,
     String campusId,
+    String unit,
   ) {
+    final unitKey = _unitKey(unit);
     final supervisors = profiles.where((profile) {
       return (profile['role'] ?? '').toString().toLowerCase() == 'supervisor' &&
           profile['active'] == true &&
           (profile['campusId'] ?? '').toString() == campusId &&
-          campusId.isNotEmpty;
+          campusId.isNotEmpty &&
+          unitKey.isNotEmpty &&
+          _unitKey((profile['unit'] ?? '').toString()) == unitKey;
     }).toList();
     supervisors.sort((a, b) =>
         (a['name'] ?? a['email'] ?? '').toString().compareTo(
@@ -292,25 +327,40 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     return supervisors;
   }
 
-  bool _hasSupervisor(List<Map<String, dynamic>> profiles, String campusId, String supervisorUid) {
-    return supervisorUid.isNotEmpty && _supervisorsForCampus(profiles, campusId).any(
-      (profile) => (profile['uid'] ?? '').toString() == supervisorUid,
-    );
+  /// Comprueba si el superior seleccionado pertenece al alcance indicado.
+  /// Compara UID, sede y unidad con los perfiles disponibles.
+  /// Permite validar la asignación antes de guardar el perfil.
+  bool _hasSupervisor(
+    List<Map<String, dynamic>> profiles,
+    String campusId,
+    String unit,
+    String supervisorUid,
+  ) {
+    return supervisorUid.isNotEmpty &&
+        _supervisorsForAssignment(profiles, campusId, unit).any(
+          (profile) => (profile['uid'] ?? '').toString() == supervisorUid,
+        );
   }
 
+  /// Construye el selector de superior jerárquico.
+  /// Muestra únicamente las opciones que corresponden a la sede y unidad.
+  /// Actualiza la selección al cambiar los datos del perfil.
   Widget _supervisorDropdown({
     required List<Map<String, dynamic>> profiles,
     required String campusId,
+    required String unit,
     required String selectedUid,
     required ValueChanged<String?> onChanged,
   }) {
-    final supervisors = _supervisorsForCampus(profiles, campusId);
+    final supervisors = _supervisorsForAssignment(profiles, campusId, unit);
     if (supervisors.isEmpty) {
-      return const Align(
+      return Align(
         alignment: Alignment.centerLeft,
         child: Text(
-          'No hay superiores activos en esta sede. Registre primero una cuenta con el rol Superior jerárquico.',
-          style: TextStyle(fontSize: 11.5, color: Color(0xFF8B6A29), height: 1.4),
+          unit.trim().isEmpty
+              ? 'Seleccione primero la unidad académica o administrativa.'
+              : 'No hay superiores activos de ${unit.trim()} en esta sede. Registre un superior con la misma sede y unidad.',
+          style: const TextStyle(fontSize: 11.5, color: AppPalette.warning, height: 1.4),
         ),
       );
     }
@@ -324,7 +374,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
         labelText: 'Superior jerárquico asignado',
         border: OutlineInputBorder(),
       ),
-      hint: const Text('Seleccione un superior de esta sede'),
+      hint: const Text('Seleccione un superior de la misma unidad'),
       items: supervisors.map((profile) {
         final profileUid = (profile['uid'] ?? '').toString();
         final profileName = (profile['name'] ?? profile['email'] ?? 'Superior sin nombre').toString();
@@ -337,11 +387,17 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     );
   }
 
+  /// Normaliza el nombre de una unidad para compararlo de forma consistente.
+  /// Ignora diferencias de mayúsculas, espacios y tildes.
+  /// Devuelve una clave útil para filtrar y validar asignaciones.
   String _unitKey(String value) => value.trim().toLowerCase()
       .replaceAll('á', 'a').replaceAll('é', 'e').replaceAll('í', 'i')
       .replaceAll('ó', 'o').replaceAll('ú', 'u').replaceAll('ü', 'u')
       .replaceAll(RegExp(r'\s+'), ' ');
 
+  /// Obtiene las unidades disponibles para el rol seleccionado.
+  /// Combina las unidades configuradas con las opciones especiales del sistema.
+  /// Devuelve las alternativas mostradas en el formulario de perfiles.
   List<String> _unitsForRole(
     List<String> availableUnits,
     String role, [
@@ -367,6 +423,9 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     return options;
   }
 
+  /// Obtiene el nombre oficial de una unidad equivalente.
+  /// Compara los nombres normalizados con el catálogo disponible.
+  /// Devuelve la denominación registrada para evitar duplicados.
   String _canonicalUnit(List<String> availableUnits, String value) {
     for (final unit in availableUnits) {
       if (_unitKey(unit) == _unitKey(value)) return unit;
@@ -374,6 +433,9 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     return value.trim();
   }
 
+  /// Construye el selector de unidad académica o administrativa.
+  /// Muestra las unidades permitidas para el rol y la sede.
+  /// Entrega la opción seleccionada al formulario de perfil.
   Widget _unitDropdown({
     required List<String> units,
     required String selectedUnit,
@@ -384,7 +446,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
         alignment: Alignment.centerLeft,
         child: Text(
           'No hay unidades registradas. Agréguelas en el catálogo del panel de Administración.',
-          style: TextStyle(fontSize: 11.5, color: Color(0xFF8B6A29), height: 1.4),
+          style: TextStyle(fontSize: 11.5, color: AppPalette.warning, height: 1.4),
         ),
       );
     }
@@ -405,6 +467,9 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     );
   }
 
+  /// Abre el formulario para crear un perfil de usuario.
+  /// Solicita los datos necesarios para asignar rol, sede, unidad y superior.
+  /// Envía el perfil para su creación cuando los datos son válidos.
   Future<void> _createProfile() async {
     List<Map<String, dynamic>> existingProfiles;
     List<String> availableUnits;
@@ -417,6 +482,8 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     }
 
     final nameController = TextEditingController();
+    final identificationController = TextEditingController();
+    final phoneController = TextEditingController();
     final emailController = TextEditingController();
     final passwordController = TextEditingController();
     String selectedSupervisorUid = '';
@@ -452,6 +519,28 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                       border: OutlineInputBorder(),
                     ),
                   ),
+                  if (selectedRole == 'declarant') ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: identificationController,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(
+                        labelText: 'Identificación del profesor',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: phoneController,
+                      keyboardType: TextInputType.phone,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(
+                        labelText: 'Teléfono del profesor (8 dígitos)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   TextField(
                     controller: emailController,
@@ -491,7 +580,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                           : options.contains(selectedUnit)
                               ? selectedUnit
                               : options.isEmpty ? '' : options.first;
-                      if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedSupervisorUid)) {
+                      if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedUnit, selectedSupervisorUid)) {
                         selectedSupervisorUid = '';
                       }
                     }),
@@ -511,7 +600,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                       )).toList(),
                       onChanged: (value) => setDialogState(() {
                         selectedCampusId = value ?? selectedCampusId;
-                        if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedSupervisorUid)) {
+                        if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedUnit, selectedSupervisorUid)) {
                           selectedSupervisorUid = '';
                         }
                       }),
@@ -536,13 +625,19 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                     _unitDropdown(
                       units: _unitsForRole(availableUnits, selectedRole),
                       selectedUnit: selectedUnit,
-                      onChanged: (value) => setDialogState(() => selectedUnit = value ?? ''),
+                      onChanged: (value) => setDialogState(() {
+                        selectedUnit = value ?? '';
+                        if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedUnit, selectedSupervisorUid)) {
+                          selectedSupervisorUid = '';
+                        }
+                      }),
                     ),
                   if (selectedRole == 'declarant') ...[
                     const SizedBox(height: 12),
                     _supervisorDropdown(
                       profiles: existingProfiles,
                       campusId: selectedCampusId,
+                      unit: selectedUnit,
                       selectedUid: selectedSupervisorUid,
                       onChanged: (value) => setDialogState(
                         () => selectedSupervisorUid = value ?? '',
@@ -563,6 +658,8 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                 final campus = _campuses.firstWhere((item) => item['id'] == selectedCampusId);
                 Navigator.of(dialogContext).pop({
                   'name': nameController.text.trim(),
+                  'identification': identificationController.text.trim(),
+                  'phone': phoneController.text.trim(),
                   'email': emailController.text.trim().toLowerCase(),
                   'password': passwordController.text,
                   'role': selectedRole,
@@ -581,6 +678,8 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     );
 
     nameController.dispose();
+    identificationController.dispose();
+    phoneController.dispose();
     emailController.dispose();
     passwordController.dispose();
     if (result == null || !mounted) return;
@@ -609,14 +708,26 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
       _showMessage('Seleccione una unidad. Si no aparece, agréguela en el catálogo de Administración.', isError: true);
       return;
     }
-    if (role == 'declarant' && !_hasSupervisor(existingProfiles, campusId, supervisorUid)) {
-      _showMessage('Seleccione un superior jerárquico activo de la misma sede.', isError: true);
+    final identification = (result['identification'] ?? '').toString().trim();
+    final phone = (result['phone'] ?? '').toString().trim();
+    if (role == 'declarant' && identification.isEmpty) {
+      _showMessage('Digite la identificación del profesor.', isError: true);
+      return;
+    }
+    if (role == 'declarant' && !RegExp(r'^\d{8}$').hasMatch(phone)) {
+      _showMessage('El teléfono del profesor debe contener 8 dígitos.', isError: true);
+      return;
+    }
+    if (role == 'declarant' && !_hasSupervisor(existingProfiles, campusId, unit, supervisorUid)) {
+      _showMessage('Seleccione un superior jerárquico activo de la misma sede y unidad.', isError: true);
       return;
     }
 
     await _saveProfile(() async {
       await widget.repository.createUserAccount(
         name: name,
+        identification: identification,
+        phone: phone,
         email: email,
         password: password,
         role: role,
@@ -628,6 +739,9 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     }, 'Cuenta creada y perfil registrado.');
   }
 
+  /// Abre el formulario para editar un perfil existente.
+  /// Carga la información actual de la cuenta para su modificación.
+  /// Permite administrar la unidad y el superior asignado.
   Future<void> _editProfile(Map<String, dynamic> profile) async {
     final uid = (profile['uid'] ?? '').toString();
     if (uid.isEmpty) return;
@@ -657,6 +771,10 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     bool selectedActive = profile['active'] == true;
     final nameController = TextEditingController(
         text: (profile['name'] ?? '').toString());
+    final identificationController = TextEditingController(
+        text: (profile['identification'] ?? '').toString());
+    final phoneController = TextEditingController(
+        text: (profile['phone'] ?? '').toString());
     final emailController = TextEditingController(
         text: (profile['email'] ?? '').toString());
     String selectedUnit = selectedRole == 'admin'
@@ -677,12 +795,32 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                 children: [
                   Text('UID: $uid',
                       style: const TextStyle(
-                          fontSize: 10.5, color: Color(0xFF71818B))),
+                          fontSize: 10.5, color: AppPalette.muted)),
                   const SizedBox(height: 14),
                   TextField(
                     controller: nameController,
                     decoration: const InputDecoration(
                       labelText: 'Nombre completo',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: identificationController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(
+                      labelText: 'Identificación',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: phoneController,
+                    keyboardType: TextInputType.phone,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(
+                      labelText: 'Teléfono (8 dígitos)',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -723,7 +861,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                                 : options.contains(selectedUnit)
                                     ? selectedUnit
                                     : options.isEmpty ? '' : options.first;
-                            if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedSupervisorUid)) {
+                            if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedUnit, selectedSupervisorUid)) {
                               selectedSupervisorUid = '';
                             }
                           }),
@@ -736,7 +874,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                         child: Text(
                           'No puede cambiar su propio rol desde esta pantalla.',
                           style: TextStyle(
-                              fontSize: 10.5, color: Color(0xFF8B6A29)),
+                              fontSize: 10.5, color: AppPalette.warning),
                         ),
                       ),
                     ),
@@ -756,7 +894,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                           .toList(),
                       onChanged: (value) => setDialogState(() {
                         selectedCampusId = value ?? selectedCampusId;
-                        if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedSupervisorUid)) {
+                        if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedUnit, selectedSupervisorUid)) {
                           selectedSupervisorUid = '';
                         }
                       }),
@@ -781,7 +919,12 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                     _unitDropdown(
                       units: _unitsForRole(availableUnits, selectedRole, selectedUnit),
                       selectedUnit: selectedUnit,
-                      onChanged: (value) => setDialogState(() => selectedUnit = value ?? ''),
+                      onChanged: (value) => setDialogState(() {
+                        selectedUnit = value ?? '';
+                        if (!_hasSupervisor(existingProfiles, selectedCampusId, selectedUnit, selectedSupervisorUid)) {
+                          selectedSupervisorUid = '';
+                        }
+                      }),
                     ),
 
                   if (selectedRole == 'declarant') ...[
@@ -789,6 +932,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                     _supervisorDropdown(
                       profiles: existingProfiles,
                       campusId: selectedCampusId,
+                      unit: selectedUnit,
                       selectedUid: selectedSupervisorUid,
                       onChanged: (value) => setDialogState(
                         () => selectedSupervisorUid = value ?? '',
@@ -823,6 +967,8 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                     (item) => item['id'] == selectedCampusId);
                 Navigator.of(dialogContext).pop({
                   'name': nameController.text.trim(),
+                  'identification': identificationController.text.trim(),
+                  'phone': phoneController.text.trim(),
                   'role': selectedRole,
                   'unit': selectedRole == 'admin' ? 'Administración general' : selectedUnit,
                   'supervisorUid': selectedRole == 'declarant' ? selectedSupervisorUid : '',
@@ -839,6 +985,8 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     );
 
     nameController.dispose();
+    identificationController.dispose();
+    phoneController.dispose();
     emailController.dispose();
     if (result == null || !mounted) return;
     if ((result['name'] as String).isEmpty) {
@@ -849,13 +997,24 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
       _showMessage('Seleccione una unidad del catálogo.', isError: true);
       return;
     }
+    final identification = (result['identification'] as String).trim();
+    final phone = (result['phone'] as String).trim();
+    if (result['role'] == 'declarant' && identification.isEmpty) {
+      _showMessage('Digite la identificación del profesor.', isError: true);
+      return;
+    }
+    if (result['role'] == 'declarant' && !RegExp(r'^\d{8}$').hasMatch(phone)) {
+      _showMessage('El teléfono del profesor debe contener 8 dígitos.', isError: true);
+      return;
+    }
     if (result['role'] == 'declarant' &&
         !_hasSupervisor(
           existingProfiles,
           result['campusId'] as String,
+          result['unit'] as String,
           result['supervisorUid'] as String,
         )) {
-      _showMessage('Seleccione un superior jerárquico activo de la misma sede.', isError: true);
+      _showMessage('Seleccione un superior jerárquico activo de la misma sede y unidad.', isError: true);
       return;
     }
     if (isCurrentUser && result['active'] != (profile['active'] == true)) {
@@ -867,6 +1026,8 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
       await widget.repository.updateUserProfile(
         uid: uid,
         name: result['name'] as String,
+        identification: identification,
+        phone: phone,
         role: result['role'] as String,
         unit: result['unit'] as String,
         supervisorUid: result['supervisorUid'] as String,
@@ -877,7 +1038,6 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     }, 'Datos actualizados.');
   }
 
-  /// Espera a que el diálogo termine de cerrarse antes de liberar sus controladores.
   Future<T?> _showDialogAndWait<T>(WidgetBuilder builder) async {
     ModalRoute<dynamic>? dialogRoute;
     final result = await showDialog<T>(
@@ -891,6 +1051,9 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     return result;
   }
 
+  /// Valida y guarda los cambios de un perfil.
+  /// Comprueba la asignación de sede, unidad y superior cuando corresponde.
+  /// Actualiza la información que controla los permisos del usuario.
   Future<void> _saveProfile(Future<void> Function() save, String success) async {
     setState(() => _saving = true);
     try {
@@ -906,6 +1069,9 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     }
   }
 
+  /// Vuelve a consultar los datos para actualizar la pantalla.
+  /// Solicita al repositorio la información más reciente.
+  /// Permite mostrar los cambios después de una operación.
   void _reload() {
     if (!mounted) return;
     setState(() {
@@ -913,10 +1079,16 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
       });
   }
 
+  /// Muestra un mensaje temporal sobre el resultado de una acción.
+  /// Distingue los avisos informativos de los errores.
+  /// Permite comunicar lo ocurrido sin modificar el contenido del trámite.
   void _showMessage(String message, {bool isError = false}) {
     AppMessage.show(context, message, isError: isError);
   }
 
+  /// Obtiene el nombre visible de la sede seleccionada.
+  /// Relaciona el identificador interno con su denominación institucional.
+  /// Devuelve el texto que se muestra en el perfil.
   String _campusName(String id, String name) {
     if (name.trim().isNotEmpty) return name.trim();
     for (final campus in _campuses) {
@@ -925,6 +1097,9 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     return 'Sede sin asignar';
   }
 
+  /// Convierte el rol interno en una etiqueta comprensible.
+  /// Selecciona la denominación en español que corresponde al usuario.
+  /// Devuelve el texto utilizado por la interfaz.
   String _roleLabel(String value) => switch (value) {
         'supervisor' => 'Superior jerárquico',
         'hr' => 'Recursos Humanos',

@@ -5,10 +5,21 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../models/declaration.dart';
+import '../core/status_labels.dart';
 
-/// Genera la representación imprimible de la declaración jurada.
+/// Genera y presenta documentos PDF de las declaraciones.
+/// Prepara los datos del trámite para impresión o descarga.
+/// Conserva un formato de salida consistente con el contenido registrado.
 class PdfService {
-  /// Abre el cuadro de impresión del navegador para guardar el PDF.
+  static const PdfColor _primary = PdfColor(0.03, 0.46, 0.44);
+  static const PdfColor _ink = PdfColor(0.09, 0.24, 0.31);
+  static const PdfColor _muted = PdfColor(0.42, 0.50, 0.54);
+  static const PdfColor _border = PdfColor(0.86, 0.90, 0.92);
+  static const PdfColor _surface = PdfColor(0.97, 0.98, 0.99);
+
+  /// Abre la opción de impresión de una declaración.
+  /// Prepara los datos que requiere el documento final.
+  /// Permite guardar o imprimir el resultado desde el navegador.
   Future<void> printDeclaration(Declaration declaration) async {
     final bytes = await generateBytes(declaration);
     await Printing.layoutPdf(
@@ -17,7 +28,9 @@ class PdfService {
     );
   }
 
-  /// Crea el archivo PDF con datos personales, nombramientos, horarios y firmas.
+  /// Genera los bytes del PDF con el contenido de la declaración.
+  /// Organiza los datos personales, horarios, versión y firmas disponibles.
+  /// Devuelve el archivo preparado para impresión o almacenamiento.
   Future<Uint8List> generateBytes(Declaration declaration) async {
     final document = pw.Document();
     document.addPage(
@@ -28,7 +41,8 @@ class PdfService {
           pw.Text(
             'UNIVERSIDAD DE COSTA RICA',
             style: pw.TextStyle(
-              fontSize: 12,
+              color: _primary,
+              fontSize: 11,
               fontWeight: pw.FontWeight.bold,
               letterSpacing: 1.2,
             ),
@@ -36,13 +50,20 @@ class PdfService {
           pw.SizedBox(height: 3),
           pw.Text('DECLARACIÓN JURADA DE HORARIO Y JORNADA DE TRABAJO',
               style: pw.TextStyle(
+                color: _ink,
                 fontSize: 15,
                 fontWeight: pw.FontWeight.bold,
               )),
           pw.SizedBox(height: 8),
-          pw.Text('Período: ${declaration.period}    Versión: ${declaration.version}'),
-          pw.Text('Estado: ${declaration.state}'),
-          pw.Divider(),
+          pw.Text(
+            'Período: ${declaration.period}    Versión: ${declaration.version}',
+            style: pw.TextStyle(fontSize: 9, color: _muted),
+          ),
+          pw.Text(
+            'Estado: ${StatusLabels.forState(declaration.state)}',
+            style: pw.TextStyle(fontSize: 9, color: _muted),
+          ),
+          pw.Divider(color: _border),
           _sectionTitle('1. Datos de la persona declarante'),
           _line('Nombre completo', declaration.ownerName),
           _line('Identificación', declaration.identification),
@@ -57,8 +78,9 @@ class PdfService {
               margin: const pw.EdgeInsets.only(bottom: 9),
               padding: const pw.EdgeInsets.all(8),
               decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: PdfColors.grey400),
-                borderRadius: pw.BorderRadius.circular(4),
+                color: _surface,
+                border: pw.Border.all(color: _border),
+                borderRadius: pw.BorderRadius.circular(6),
               ),
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -84,12 +106,14 @@ class PdfService {
                             ])
                         .toList(),
                     headerStyle: pw.TextStyle(
+                      color: PdfColors.white,
                       fontWeight: pw.FontWeight.bold,
                       fontSize: 8,
                     ),
+                    headerDecoration: pw.BoxDecoration(color: _primary),
                     cellStyle: const pw.TextStyle(fontSize: 8),
-                    cellPadding: const pw.EdgeInsets.all(4),
-                    border: pw.TableBorder.all(color: PdfColors.grey300),
+                    cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+                    border: pw.TableBorder.all(color: _border, width: 0.5),
                   ),
                 ],
               ),
@@ -130,14 +154,14 @@ class PdfService {
                       _line('Versión firmada', signature.version.toString()),
                       _line('Identificador', signature.signatureId),
                       _line('Huella SHA-256', signature.hash),
-                      pw.Divider(color: PdfColors.grey300),
+                      pw.Divider(color: _border),
                     ],
                   ),
                 )),
           pw.SizedBox(height: 12),
           pw.Text(
             'Documento generado por DeclaraHorario. La firma registrada corresponde a una confirmación interna del sistema.',
-            style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700),
+            style: pw.TextStyle(fontSize: 8, color: _muted),
           ),
         ],
       ),
@@ -145,14 +169,24 @@ class PdfService {
     return document.save();
   }
 
+  /// Gestiona la operación section Title.
+  /// Valida los parámetros y las condiciones necesarias para realizar la operación.
+  /// Guarda o devuelve el resultado requerido por las demás capas del sistema.
   pw.Widget _sectionTitle(String value) => pw.Padding(
         padding: const pw.EdgeInsets.only(bottom: 5),
         child: pw.Text(
           value,
-          style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
+          style: pw.TextStyle(
+            color: _primary,
+            fontSize: 11,
+            fontWeight: pw.FontWeight.bold,
+          ),
         ),
       );
 
+  /// Gestiona la operación line.
+  /// Valida los parámetros y las condiciones necesarias para realizar la operación.
+  /// Guarda o devuelve el resultado requerido por las demás capas del sistema.
   pw.Widget _line(String label, String value) => pw.Padding(
         padding: const pw.EdgeInsets.only(bottom: 2),
         child: pw.RichText(

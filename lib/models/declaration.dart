@@ -1,5 +1,10 @@
-/// Representa un bloque horario de un nombramiento.
+/// Representa un intervalo horario de un nombramiento.
+/// Guarda el día, la hora inicial, la hora final y la institución correspondiente.
+/// Permite validar y mostrar cada bloque de la declaración.
 class ScheduleBlock {
+  /// Crea una instancia de ScheduleBlock.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const ScheduleBlock({
     required this.day,
     required this.startTime,
@@ -12,7 +17,9 @@ class ScheduleBlock {
   final String endTime;
   final String institution;
 
-  /// Convierte el bloque a un mapa que se puede guardar en JSON o Firestore.
+  /// Convierte el modelo en un mapa de datos persistibles.
+  /// Incluye los campos que deben guardarse en la fuente de datos.
+  /// Devuelve la estructura utilizada por Firestore o el almacenamiento local.
   Map<String, dynamic> toMap() => {
         'day': day,
         'startTime': startTime,
@@ -20,7 +27,9 @@ class ScheduleBlock {
         'institution': institution,
       };
 
-  /// Crea un bloque a partir de los datos guardados.
+  /// Construye el modelo a partir de un mapa de datos guardados.
+  /// Convierte los valores recibidos a los tipos que utiliza la aplicación.
+  /// Devuelve una instancia lista para el resto de las capas.
   factory ScheduleBlock.fromMap(Map<String, dynamic> map) => ScheduleBlock(
         day: (map['day'] ?? 'Lunes').toString(),
         startTime: (map['startTime'] ?? '08:00').toString(),
@@ -29,8 +38,13 @@ class ScheduleBlock {
       );
 }
 
-/// Representa un nombramiento propio o un trabajo en otra institución.
+/// Representa un nombramiento incluido en una declaración.
+/// Agrupa lugar de trabajo, cargo, jornada, vigencia y bloques horarios.
+/// Permite validar los compromisos del profesor durante un período.
 class Appointment {
+  /// Crea una instancia de Appointment.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const Appointment({
     required this.workplace,
     required this.position,
@@ -49,10 +63,11 @@ class Appointment {
   final String validTo;
   final bool isExternal;
   final List<ScheduleBlock> blocks;
-  /// Identificador del aula del catálogo seleccionada para este nombramiento.
   final String classroomId;
 
-  /// Convierte el nombramiento y sus bloques a un mapa serializable.
+  /// Convierte el modelo en un mapa de datos persistibles.
+  /// Incluye los campos que deben guardarse en la fuente de datos.
+  /// Devuelve la estructura utilizada por Firestore o el almacenamiento local.
   Map<String, dynamic> toMap() => {
         'workplace': workplace,
         'position': position,
@@ -64,7 +79,9 @@ class Appointment {
         'blocks': blocks.map((block) => block.toMap()).toList(),
       };
 
-  /// Reconstruye el nombramiento guardado.
+  /// Construye el modelo a partir de un mapa de datos guardados.
+  /// Convierte los valores recibidos a los tipos que utiliza la aplicación.
+  /// Devuelve una instancia lista para el resto de las capas.
   factory Appointment.fromMap(Map<String, dynamic> map) => Appointment(
         workplace: (map['workplace'] ?? '').toString(),
         position: (map['position'] ?? '').toString(),
@@ -83,8 +100,13 @@ class Appointment {
       );
 }
 
-/// Registra una firma interna asociada a una versión concreta.
+/// Representa una firma asociada a una versión de la declaración.
+/// Guarda quién firmó, cuándo firmó, el tipo de firma y su huella.
+/// Permite identificar el contenido que confirmó cada persona.
 class SignatureRecord {
+  /// Crea una instancia de SignatureRecord.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const SignatureRecord({
     required this.uid,
     required this.name,
@@ -103,7 +125,9 @@ class SignatureRecord {
   final String hash;
   final String kind;
 
-  /// Convierte el registro de firma a un mapa.
+  /// Convierte el modelo en un mapa de datos persistibles.
+  /// Incluye los campos que deben guardarse en la fuente de datos.
+  /// Devuelve la estructura utilizada por Firestore o el almacenamiento local.
   Map<String, dynamic> toMap() => {
         'uid': uid,
         'name': name,
@@ -114,7 +138,9 @@ class SignatureRecord {
         'kind': kind,
       };
 
-  /// Reconstruye una firma previamente guardada.
+  /// Construye el modelo a partir de un mapa de datos guardados.
+  /// Convierte los valores recibidos a los tipos que utiliza la aplicación.
+  /// Devuelve una instancia lista para el resto de las capas.
   factory SignatureRecord.fromMap(Map<String, dynamic> map) =>
       SignatureRecord(
         uid: (map['uid'] ?? '').toString(),
@@ -127,8 +153,13 @@ class SignatureRecord {
       );
 }
 
-/// Registra una acción para la trazabilidad del trámite.
+/// Representa un evento del historial de una declaración.
+/// Registra el actor, la fecha, la versión y la transición realizada.
+/// Permite consultar la trazabilidad del trámite.
 class AuditEvent {
+  /// Crea una instancia de AuditEvent.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const AuditEvent({
     required this.event,
     required this.userId,
@@ -149,7 +180,9 @@ class AuditEvent {
   final String newState;
   final String observation;
 
-  /// Convierte el evento de auditoría a un mapa.
+  /// Convierte el modelo en un mapa de datos persistibles.
+  /// Incluye los campos que deben guardarse en la fuente de datos.
+  /// Devuelve la estructura utilizada por Firestore o el almacenamiento local.
   Map<String, dynamic> toMap() => {
         'event': event,
         'userId': userId,
@@ -161,7 +194,9 @@ class AuditEvent {
         'observation': observation,
       };
 
-  /// Crea un evento de auditoría desde los datos guardados.
+  /// Construye el modelo a partir de un mapa de datos guardados.
+  /// Convierte los valores recibidos a los tipos que utiliza la aplicación.
+  /// Devuelve una instancia lista para el resto de las capas.
   factory AuditEvent.fromMap(Map<String, dynamic> map) => AuditEvent(
         event: (map['event'] ?? '').toString(),
         userId: (map['userId'] ?? '').toString(),
@@ -174,8 +209,13 @@ class AuditEvent {
       );
 }
 
-/// Contiene los datos, estado, firmas e historial de una declaración.
+/// Representa una declaración jurada de horario y jornada.
+/// Agrupa los datos personales, nombramientos, firmas, estados e historial.
+/// Sirve como modelo principal para el flujo de trabajo.
 class Declaration {
+  /// Crea una instancia de Declaration.
+  /// Inicializa los datos necesarios para su funcionamiento.
+  /// Permite utilizar el objeto desde el componente que lo necesita.
   const Declaration({
     required this.id,
     required this.ownerUid,
@@ -185,6 +225,7 @@ class Declaration {
     required this.email,
     required this.unit,
     required this.period,
+    this.periodId = '',
     required this.state,
     required this.version,
     required this.createdAt,
@@ -208,13 +249,13 @@ class Declaration {
   final String email;
   final String unit;
   final String period;
+  final String periodId;
   final String state;
   final int version;
   final String createdAt;
   final String updatedAt;
   final String currentResponsible;
   final String supervisorUid;
-  /// Identificador estable de la sede a la que pertenece la declaración.
   final String campusId;
   final String observations;
   final String returnObservation;
@@ -223,7 +264,9 @@ class Declaration {
   final List<AuditEvent> events;
   final List<Map<String, dynamic>> versionHistory;
 
-  /// Convierte la declaración completa al formato de almacenamiento.
+  /// Convierte el modelo en un mapa de datos persistibles.
+  /// Incluye los campos que deben guardarse en la fuente de datos.
+  /// Devuelve la estructura utilizada por Firestore o el almacenamiento local.
   Map<String, dynamic> toMap() => {
         'id': id,
         'ownerUid': ownerUid,
@@ -233,6 +276,7 @@ class Declaration {
         'email': email,
         'unit': unit,
         'period': period,
+        'periodId': periodId,
         'state': state,
         'version': version,
         'createdAt': createdAt,
@@ -248,7 +292,9 @@ class Declaration {
         'versionHistory': versionHistory,
       };
 
-  /// Crea una declaración a partir de JSON o de un documento de Firestore.
+  /// Construye el modelo a partir de un mapa de datos guardados.
+  /// Convierte los valores recibidos a los tipos que utiliza la aplicación.
+  /// Devuelve una instancia lista para el resto de las capas.
   factory Declaration.fromMap(Map<String, dynamic> map) => Declaration(
         id: (map['id'] ?? '').toString(),
         ownerUid: (map['ownerUid'] ?? '').toString(),
@@ -258,6 +304,7 @@ class Declaration {
         email: (map['email'] ?? '').toString(),
         unit: (map['unit'] ?? '').toString(),
         period: (map['period'] ?? '').toString(),
+        periodId: (map['periodId'] ?? '').toString(),
         state: (map['state'] ?? 'BORRADOR').toString(),
         version: (map['version'] as num?)?.toInt() ?? 1,
         createdAt: (map['createdAt'] ?? '').toString(),
@@ -291,7 +338,9 @@ class Declaration {
             .toList(),
       );
 
-  /// Crea una copia con los campos modificados, conservando los demás.
+  /// Crea una copia de la declaración con algunos valores actualizados.
+  /// Conserva los campos que no se reemplazan en la operación.
+  /// Permite cambiar datos sin modificar directamente el objeto original.
   Declaration copyWith({
     String? ownerUid,
     String? ownerName,
@@ -300,6 +349,7 @@ class Declaration {
     String? email,
     String? unit,
     String? period,
+    String? periodId,
     String? state,
     int? version,
     String? updatedAt,
@@ -322,6 +372,7 @@ class Declaration {
         email: email ?? this.email,
         unit: unit ?? this.unit,
         period: period ?? this.period,
+        periodId: periodId ?? this.periodId,
         state: state ?? this.state,
         version: version ?? this.version,
         createdAt: createdAt,
