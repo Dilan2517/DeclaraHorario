@@ -10,6 +10,7 @@ mixin SignatureActions on AppControllerBase {
   Future<void> requestDeclarantSignature(Declaration declaration) async {
     final currentUser = _requireUser();
     _requireOwner(declaration, currentUser);
+    await repository.ensureCampusActive(currentUser.campusId);
     _requireState(declaration, 'VALIDADA');
     await _transition(
       declaration,
@@ -25,6 +26,7 @@ mixin SignatureActions on AppControllerBase {
   Future<void> signAsDeclarant(Declaration declaration) async {
     final currentUser = _requireUser();
     _requireOwner(declaration, currentUser);
+    await repository.ensureCampusActive(currentUser.campusId);
     _requireState(declaration, 'PENDIENTE_FIRMA_DECLARANTE');
     final validation = validationService.validate(declaration.appointments);
     if (!validation.isValid) {
@@ -57,6 +59,7 @@ mixin SignatureActions on AppControllerBase {
   Future<void> sendToSupervisor(Declaration declaration) async {
     final currentUser = _requireUser();
     _requireOwner(declaration, currentUser);
+    await repository.ensureCampusActive(currentUser.campusId);
     _requireState(declaration, 'FIRMADA_POR_DECLARANTE');
     await _transition(
       declaration,

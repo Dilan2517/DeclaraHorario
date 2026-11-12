@@ -69,18 +69,29 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
                   children: [
                     SizedBox(width: double.infinity, child: _header(declaration)),
                     const Divider(height: 1),
-                    const Material(
-                      color: Colors.white,
-                      child: TabBar(
+                    Material(
+                      color: AppPalette.primarySoft,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                        child: TabBar(
                         isScrollable: true,
-                        labelColor: AppPalette.primary,
-                        unselectedLabelColor: AppPalette.muted,
-                        indicatorColor: AppPalette.primary,
+                        dividerColor: Colors.transparent,
+                        indicatorSize: TabBarIndicatorSize.tab,
+                        indicator: BoxDecoration(
+                          color: AppPalette.primary,
+                          borderRadius: BorderRadius.circular(11),
+                          boxShadow: const [BoxShadow(color: Color(0x22003B66), blurRadius: 8, offset: Offset(0, 3))],
+                        ),
+                        labelColor: Colors.white,
+                        unselectedLabelColor: AppPalette.primaryDark,
+                        labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                        unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
                         tabs: [
                           Tab(icon: Icon(Icons.description_outlined, size: 18), text: 'Declaración'),
                           Tab(icon: Icon(Icons.timeline, size: 18), text: 'Seguimiento'),
                           Tab(icon: Icon(Icons.history, size: 18), text: 'Versiones y firmas'),
                         ],
+                        ),
                       ),
                     ),
                     Expanded(
@@ -417,7 +428,11 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
   /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _sectionCard({required String title, required IconData icon, required Widget child}) => Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppPalette.border)),
+        decoration: BoxDecoration(
+          color: AppPalette.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppPalette.border),
+        ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [Icon(icon, size: 19, color: AppPalette.primary), const SizedBox(width: 8), Text(title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppPalette.ink))]),
           const SizedBox(height: 13),
@@ -711,16 +726,17 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
   /// Devuelve el borrador actualizado cuando la persona lo guarda.
   Future<void> _editDraft(Declaration declaration) async {
     final route = MaterialPageRoute<Declaration>(
-      builder: (_) => DeclarationFormPage(initialDeclaration: declaration, initialUser: controller.user, repository: controller.repository),
+      builder: (_) => DeclarationFormPage(
+        initialDeclaration: declaration,
+        initialUser: controller.user,
+        repository: controller.repository,
+        onSave: (draft) => controller.updateDraft(declaration, draft),
+      ),
     );
     final draft = await Navigator.of(context).push<Declaration>(route);
-    if (draft == null) return;
+    if (draft == null || !mounted) return;
     await route.completed;
-    if (!mounted) return;
-    await _runAfterClose(
-      () => controller.updateDraft(declaration, draft),
-      successMessage: 'Datos actualizados.',
-    );
+    await _closeAfterFormSave('Datos actualizados.');
   }
 
   /// Abre el formulario para corregir una declaración devuelta.
@@ -728,15 +744,32 @@ class _DeclarationDetailDialogState extends State<DeclarationDetailDialog> {
   /// Permite guardar una nueva versión sin sustituir las firmas antiguas.
   Future<void> _newVersion(Declaration declaration) async {
     final route = MaterialPageRoute<Declaration>(
-      builder: (_) => DeclarationFormPage(initialDeclaration: declaration, initialUser: controller.user, repository: controller.repository),
+      builder: (_) => DeclarationFormPage(
+        initialDeclaration: declaration,
+        initialUser: controller.user,
+        repository: controller.repository,
+        onSave: (draft) => controller.createNewVersion(declaration, draft),
+      ),
     );
     final draft = await Navigator.of(context).push<Declaration>(route);
-    if (draft == null) return;
+    if (draft == null || !mounted) return;
     await route.completed;
-    if (!mounted) return;
-    await _runAfterClose(
-      () => controller.createNewVersion(declaration, draft),
-      successMessage: 'Nueva versión guardada.',
+    await _closeAfterFormSave('Nueva versión guardada.');
+  }
+
+  /// Cierra el detalle luego de que el formulario confirmó el guardado.
+  /// Conserva el aviso de éxito en la pantalla principal.
+  /// Evita cerrar el trámite cuando la persistencia falla.
+  Future<void> _closeAfterFormSave(String message) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final screenWidth = MediaQuery.of(context).size.width;
+    final detailRoute = ModalRoute.of(context);
+    Navigator.of(context).pop();
+    if (detailRoute != null) await detailRoute.completed;
+    AppMessage.showOnMessenger(
+      messenger,
+      message,
+      width: screenWidth >= 500 ? 380 : null,
     );
   }
 

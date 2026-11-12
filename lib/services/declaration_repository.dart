@@ -26,8 +26,11 @@ class DeclarationRepository {
   static const String _localPeriodEnabledKey = 'declarahorario.period.enabled';
   static const String _localPeriodsKey = 'declarahorario.periods.v1';
   static const String _localUnitsKey = 'declarahorario.units.v1';
+  static const String _localCampusesKey = 'declarahorario.campuses.v1';
+  static const String _localCampusesInitializedKey = 'declarahorario.campuses.initialized';
   static const String _localClassroomsKey = 'declarahorario.classrooms.v1';
   static const String _localClassroomRequestsKey = 'declarahorario.classroomRequests.v1';
+  static const String _localClassroomBlocksKey = 'declarahorario.classroomScheduleBlocks.v1';
   static const List<String> _classroomDays = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
   /// Obtiene el valor calculado de _fixedClassroomHours.
   /// Consulta el estado o los datos que corresponden al objeto actual.
@@ -112,6 +115,19 @@ class DeclarationRepository {
     if (start == null || end == null) throw Exception('Seleccione las fechas de inicio y finalización del período.');
     if (end.isBefore(start)) throw Exception('La fecha de finalización no puede ser anterior a la fecha de inicio.');
     final periodId = id.trim().isEmpty ? _periodId(cleanName) : id.trim();
+    if (useFirebase && id.trim().isNotEmpty) {
+      final existingPeriod = await _firestore.collection('periods').doc(periodId).get();
+      final previousName = (existingPeriod.data()?['name'] ?? '').toString();
+      if (existingPeriod.exists && previousName.isNotEmpty && previousName != cleanName) {
+        final linked = await _firestore.collection('declarations')
+            .where('periodId', isEqualTo: periodId).limit(1).get();
+        final legacyLinked = await _firestore.collection('declarations')
+            .where('period', isEqualTo: previousName).limit(1).get();
+        if (linked.docs.isNotEmpty || legacyLinked.docs.isNotEmpty) {
+          throw Exception('No se puede cambiar el nombre de un ciclo que ya tiene declaraciones asociadas. Puede modificar sus fechas o disponibilidad.');
+        }
+      }
+    }
     final now = DateTime.now().toIso8601String();
     final data = <String, dynamic>{
       'periodId': periodId,
@@ -274,16 +290,22 @@ class DeclarationRepository {
   /// Lee el catálogo según el modo de persistencia configurado.
   /// Devuelve las opciones utilizadas por perfiles y declaraciones.
   Future<List<String>> listUnits() async {
+    List<String> names;
     if (!useFirebase) {
       final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getStringList(_localUnitsKey) ?? <String>[];
-      return _uniqueUnits(saved);
+      names = prefs.getStringList(_localUnitsKey) ?? <String>[];
+    } else {
+      final snapshot = await _firestore.collection('units').get();
+      names = snapshot.docs
+          .map((doc) => (doc.data()['name'] ?? '').toString().trim())
+          .toList();
     }
-    final snapshot = await _firestore.collection('units').get();
-    final names = snapshot.docs
-        .map((doc) => (doc.data()['name'] ?? '').toString().trim())
+    final campusNames = (await listCampuses(includeInactive: true))
+        .map((campus) => _unitKey((campus['name'] ?? '').toString()))
+        .toSet();
+    return _uniqueUnits(names)
+        .where((unit) => !campusNames.contains(_unitKey(unit)))
         .toList();
-    return _uniqueUnits(names);
   }
 
   /// Elimina unidades duplicadas según sus nombres normalizados.
@@ -314,6 +336,444 @@ class DeclarationRepository {
   String _unitId(String value) => _unitKey(value)
       .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
       .replaceAll(RegExp(r'^-|-$'), '');
+
+
+  /// Carga o crea las sedes institucionales iniciales.
+  /// Conserva los identificadores existentes para no romper perfiles ni aulas.
+  /// Permite ampliar el catálogo desde la administración del sistema.
+  Future<void> ensureDefaultCampuses() async {
+    const defaults = <String, String>{
+      'sur': 'Sede del Sur',
+      'pacifico': 'Sede del Pacífico',
+    };
+    if (!useFirebase) {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(_localCampusesInitializedKey) == true) return;
+      final raw = prefs.getString(_localCampusesKey);
+      final campuses = raw == null
+          ? <Map<String, dynamic>>[]
+          : (jsonDecode(raw) as List).whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item)).toList();
+      if (campuses.isEmpty) {
+        for (final entry in defaults.entries) {
+          campuses.add({'id': entry.key, 'name': entry.value, 'active': true});
+        }
+        await prefs.setString(_localCampusesKey, jsonEncode(campuses));
+      }
+      await prefs.setBool(_localCampusesInitializedKey, true);
+      return;
+    }
+    final campusesCollection = _firestore.collection('campuses');
+    final metadataReference = campusesCollection.doc('_catalog');
+    final metadata = await metadataReference.get();
+    if (metadata.data()?['initialized'] == true) return;
+
+    final catalog = await campusesCollection.get();
+    final campusDocuments = catalog.docs.where((doc) => doc.id != '_catalog');
+    final batch = _firestore.batch();
+    if (campusDocuments.isEmpty) {
+      for (final entry in defaults.entries) {
+        batch.set(campusesCollection.doc(entry.key), {
+          'name': entry.value,
+          'active': true,
+          'createdAt': DateTime.now().toIso8601String(),
+          'updatedAt': DateTime.now().toIso8601String(),
+        });
+      }
+    }
+    batch.set(metadataReference, {
+      'initialized': true,
+      'updatedAt': DateTime.now().toIso8601String(),
+    }, SetOptions(merge: true));
+    await batch.commit();
+  }
+
+  /// Consulta las sedes registradas en el catálogo institucional.
+  /// Permite incluir sedes inactivas para su mantenimiento administrativo.
+  /// Devuelve identificador, nombre y estado de cada sede.
+  Future<List<Map<String, dynamic>>> listCampuses({bool includeInactive = false}) async {
+    List<Map<String, dynamic>> campuses;
+    if (!useFirebase) {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_localCampusesKey);
+      campuses = raw == null
+          ? <Map<String, dynamic>>[]
+          : (jsonDecode(raw) as List).whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item)).toList();
+    } else {
+      final snapshot = await _firestore.collection('campuses').get();
+      campuses = snapshot.docs.where((doc) => doc.id != '_catalog').map((doc) => <String, dynamic>{
+        'id': doc.id,
+        ...doc.data(),
+      }).toList();
+    }
+    if (!includeInactive) campuses = campuses.where((item) => item['active'] != false).toList();
+    campuses.sort((a, b) => (a['name'] ?? '').toString().compareTo((b['name'] ?? '').toString()));
+    return campuses;
+  }
+
+  /// Crea o modifica una sede del catálogo institucional.
+  /// Valida el nombre y mantiene el identificador estable al editar.
+  /// Actualiza los nombres asociados a perfiles y aulas existentes.
+  Future<void> saveCampus({String id = '', required String name}) async {
+    final cleanName = name.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (cleanName.isEmpty) throw Exception('Digite el nombre de la sede.');
+    final existing = await listCampuses(includeInactive: true);
+    if (existing.any((item) => (item['name'] ?? '').toString().toLowerCase() == cleanName.toLowerCase() && item['id'] != id)) {
+      throw Exception('Ya existe una sede con ese nombre.');
+    }
+    var campusId = id.trim().isEmpty ? _unitId(cleanName) : id.trim();
+    if (campusId.isEmpty) throw Exception('El nombre no genera un identificador válido.');
+    if (id.trim().isEmpty) {
+      final baseId = campusId;
+      var suffix = 2;
+      while (existing.any((item) => item['id'] == campusId)) {
+        campusId = '$baseId-$suffix';
+        suffix++;
+      }
+    }
+    final now = DateTime.now().toIso8601String();
+    if (!useFirebase) {
+      final prefs = await SharedPreferences.getInstance();
+      final campuses = await listCampuses(includeInactive: true);
+      final index = campuses.indexWhere((item) => item['id'] == campusId);
+      final stored = <String, dynamic>{'id': campusId, 'name': cleanName, 'active': true, 'updatedAt': now};
+      if (index < 0) {
+        stored['createdAt'] = now;
+        campuses.add(stored);
+      } else {
+        stored['createdAt'] = campuses[index]['createdAt'] ?? now;
+        campuses[index] = stored;
+      }
+      await prefs.setString(_localCampusesKey, jsonEncode(campuses));
+      return;
+    }
+    final reference = _firestore.collection('campuses').doc(campusId);
+    final old = await reference.get();
+    await reference.set({
+      'name': cleanName,
+      'active': true,
+      'createdAt': old.data()?['createdAt'] ?? now,
+      'updatedAt': now,
+    }, SetOptions(merge: true));
+    if (old.exists && (old.data()?['name'] ?? '') != cleanName) {
+      final users = await _firestore.collection('users').where('campusId', isEqualTo: campusId).get();
+      final rooms = await _firestore.collection('classrooms').where('campusId', isEqualTo: campusId).get();
+      final batch = _firestore.batch();
+      for (final doc in users.docs) {
+        batch.update(doc.reference, {'campusName': cleanName, 'updatedAt': now});
+      }
+      for (final doc in rooms.docs) {
+        batch.update(doc.reference, {'campusName': cleanName, 'updatedAt': now});
+      }
+      if (users.docs.length + rooms.docs.length > 0) await batch.commit();
+    }
+  }
+
+  /// Elimina una sede que no tenga información asociada.
+  /// Protege perfiles, aulas, declaraciones y reservas históricas.
+  /// Evita dejar referencias huérfanas en el sistema.
+  Future<bool> deleteCampus(String campusId) async {
+    final id = campusId.trim();
+    if (id.isEmpty) throw Exception('Seleccione una sede válida.');
+    final remainingActive = (await listCampuses()).where((item) => item['id'] != id).toList();
+    if (remainingActive.isEmpty) {
+      throw Exception('Debe conservar al menos una sede activa en el sistema.');
+    }
+
+    if (!useFirebase) {
+      final prefs = await SharedPreferences.getInstance();
+      final campuses = await listCampuses(includeInactive: true);
+      final declarations = await _readLocal();
+      final classrooms = await listClassrooms(activeOnly: false);
+      final rawRequests = prefs.getString(_localClassroomRequestsKey);
+      final requests = rawRequests == null
+          ? <Map<String, dynamic>>[]
+          : (jsonDecode(rawRequests) as List).whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item)).toList();
+      final hasReferences = declarations.any((item) => item.campusId == id)
+          || classrooms.any((item) => item['campusId'] == id)
+          || requests.any((item) => item['campusId'] == id);
+      if (hasReferences) {
+        for (final campus in campuses) {
+          if (campus['id'] == id) campus['active'] = false;
+        }
+        await prefs.setString(_localCampusesKey, jsonEncode(campuses));
+        return false;
+      }
+      campuses.removeWhere((item) => item['id'] == id);
+      await prefs.setString(_localCampusesKey, jsonEncode(campuses));
+      return true;
+    }
+
+    final checks = [
+      _firestore.collection('users').where('campusId', isEqualTo: id).limit(1),
+      _firestore.collection('classrooms').where('campusId', isEqualTo: id).limit(1),
+      _firestore.collection('declarations').where('campusId', isEqualTo: id).limit(1),
+      _firestore.collection('classroomRequests').where('campusId', isEqualTo: id).limit(1),
+      _firestore.collection('classroomAvailability').where('campusId', isEqualTo: id).limit(1),
+      _firestore.collection('classroomLocks').where('campusId', isEqualTo: id).limit(1),
+    ];
+    var hasReferences = false;
+    for (final query in checks) {
+      final snapshot = await query.get();
+      if (snapshot.docs.isNotEmpty) {
+        hasReferences = true;
+        break;
+      }
+    }
+    final reference = _firestore.collection('campuses').doc(id);
+    if (hasReferences) {
+      await reference.update({
+        'active': false,
+        'updatedAt': DateTime.now().toIso8601String(),
+      });
+      return false;
+    }
+    await reference.delete();
+    return true;
+  }
+
+  /// Reactiva una sede previamente retirada del catálogo.
+  /// Conserva su identificador para mantener las referencias históricas.
+  /// Permite volver a asignarla en perfiles y aulas.
+  Future<void> activateCampus(String campusId) async {
+    final id = campusId.trim();
+    if (id.isEmpty) throw Exception('Seleccione una sede válida.');
+    if (!useFirebase) {
+      final prefs = await SharedPreferences.getInstance();
+      final campuses = await listCampuses(includeInactive: true);
+      final index = campuses.indexWhere((item) => item['id'] == id);
+      if (index < 0) throw Exception('La sede ya no existe.');
+      campuses[index]['active'] = true;
+      campuses[index]['updatedAt'] = DateTime.now().toIso8601String();
+      await prefs.setString(_localCampusesKey, jsonEncode(campuses));
+      return;
+    }
+    final reference = _firestore.collection('campuses').doc(id);
+    final snapshot = await reference.get();
+    if (!snapshot.exists) throw Exception('La sede ya no existe.');
+    await reference.update({
+      'active': true,
+      'updatedAt': DateTime.now().toIso8601String(),
+    });
+  }
+
+  /// Desactiva una sede y conserva sus datos históricos.
+  /// Comprueba que el sistema mantenga al menos una sede activa.
+  /// Impide nuevas asignaciones sin eliminar usuarios ni declaraciones.
+  Future<void> deactivateCampus(String campusId) async {
+    final id = campusId.trim();
+    if (id.isEmpty) throw Exception('Seleccione una sede válida.');
+    final active = await listCampuses();
+    if (active.length <= 1 && active.any((item) => item['id'] == id)) {
+      throw Exception('Debe conservar al menos una sede activa en el sistema.');
+    }
+    final now = DateTime.now().toIso8601String();
+    if (!useFirebase) {
+      final prefs = await SharedPreferences.getInstance();
+      final campuses = await listCampuses(includeInactive: true);
+      final index = campuses.indexWhere((item) => item['id'] == id);
+      if (index < 0) throw Exception('La sede ya no existe.');
+      campuses[index]['active'] = false;
+      campuses[index]['updatedAt'] = now;
+      await prefs.setString(_localCampusesKey, jsonEncode(campuses));
+      return;
+    }
+    final reference = _firestore.collection('campuses').doc(id);
+    final snapshot = await reference.get();
+    if (!snapshot.exists) throw Exception('La sede ya no existe.');
+    await reference.update({'active': false, 'updatedAt': now});
+  }
+
+  /// Comprueba que una sede permita crear o enviar trámites nuevos.
+  /// Mantiene disponible la consulta de declaraciones históricas.
+  /// Rechaza operaciones nuevas cuando la administración desactiva la sede.
+  Future<void> ensureCampusActive(String campusId) async {
+    final id = campusId.trim();
+    if (id.isEmpty) throw Exception('El perfil no tiene una sede asignada.');
+    if (!useFirebase) await ensureDefaultCampuses();
+    final campuses = await listCampuses(includeInactive: true);
+    final matching = campuses.where((item) => (item['id'] ?? '').toString() == id).toList();
+    if (matching.isEmpty || matching.first['active'] != true) {
+      throw Exception('La sede asignada está inactiva. Puede consultar el historial, pero no crear ni enviar nuevas declaraciones.');
+    }
+  }
+
+  /// Elimina un ciclo del catálogo y cierra sus declaraciones históricas.
+  /// Conserva firmas, versiones, nombramientos, reservas y horarios asociados.
+  /// Registra el estado anterior y agrega el evento "Ciclo cerrado" al historial.
+  Future<void> deletePeriod(String periodId) async {
+    final id = periodId.trim();
+    if (id.isEmpty || id == 'current') {
+      throw Exception('Seleccione un ciclo válido.');
+    }
+
+    final periods = await listPeriods();
+    final matches = periods.where((item) =>
+        (item['id'] ?? item['periodId'] ?? '').toString() == id).toList();
+    if (matches.isEmpty) throw Exception('El ciclo ya no existe.');
+    final period = matches.first;
+    final name = (period['name'] ?? '').toString();
+    if (name.trim().isEmpty) throw Exception('El ciclo no tiene un nombre válido.');
+
+    final now = DateTime.now().toIso8601String();
+    final actorUid = useFirebase
+        ? (FirebaseAuth.instance.currentUser?.uid ?? '')
+        : 'local-admin';
+
+    if (!useFirebase) {
+      final prefs = await SharedPreferences.getInstance();
+      final declarations = await _readLocal();
+      final updatedDeclarations = declarations.map((declaration) {
+        final belongsToPeriod = declaration.periodId == id ||
+            declaration.period.trim() == name.trim();
+        if (!belongsToPeriod || declaration.state == 'CICLO_CERRADO') {
+          return declaration;
+        }
+        final event = AuditEvent(
+          event: 'Ciclo cerrado',
+          userId: actorUid,
+          userName: 'Administración',
+          dateTime: now,
+          version: declaration.version,
+          previousState: declaration.state,
+          newState: 'CICLO_CERRADO',
+          observation: 'El ciclo "$name" fue eliminado del catálogo. Se conserva el trámite como información histórica.',
+        );
+        return declaration.copyWith(
+          state: 'CICLO_CERRADO',
+          updatedAt: now,
+          events: [...declaration.events, event],
+        );
+      }).toList();
+      await prefs.setString(
+        _localKey,
+        jsonEncode(updatedDeclarations.map((item) => item.toMap()).toList()),
+      );
+
+      final rawPeriods = prefs.getString(_localPeriodsKey);
+      final storedPeriods = rawPeriods == null
+          ? <Map<String, dynamic>>[]
+          : (jsonDecode(rawPeriods) as List).whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item)).toList();
+      storedPeriods.removeWhere((item) =>
+          (item['id'] ?? item['periodId'] ?? '').toString() == id);
+      await prefs.setString(_localPeriodsKey, jsonEncode(storedPeriods));
+
+      if (prefs.getString('declarahorario.period.id') == id) {
+        if (storedPeriods.isNotEmpty) {
+          final next = storedPeriods.first;
+          await prefs.setString('declarahorario.period.id',
+              (next['id'] ?? next['periodId'] ?? '').toString());
+          await prefs.setString(_localPeriodKey, (next['name'] ?? '').toString());
+          await prefs.setBool(_localPeriodEnabledKey, next['active'] == true);
+        } else {
+          await prefs.remove('declarahorario.period.id');
+          await prefs.remove(_localPeriodKey);
+          await prefs.setBool(_localPeriodEnabledKey, false);
+        }
+      }
+      return;
+    }
+
+    // Se consultan ambas claves para incluir documentos antiguos que no tengan periodId.
+    final byId = await _firestore.collection('declarations')
+        .where('periodId', isEqualTo: id).get();
+    final byName = await _firestore.collection('declarations')
+        .where('period', isEqualTo: name).get();
+    final declarationsById = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+    for (final document in [...byId.docs, ...byName.docs]) {
+      declarationsById[document.id] = document;
+    }
+
+    // Firestore admite hasta 500 escrituras por lote; se usan lotes de 400.
+    final documents = declarationsById.values.toList();
+    for (var offset = 0; offset < documents.length; offset += 400) {
+      final batch = _firestore.batch();
+      final end = (offset + 400 < documents.length) ? offset + 400 : documents.length;
+      for (final document in documents.sublist(offset, end)) {
+        final data = document.data();
+        final previousState = (data['state'] ?? 'BORRADOR').toString();
+        if (previousState == 'CICLO_CERRADO') continue;
+        final version = (data['version'] as num?)?.toInt() ?? 1;
+        final events = (data['events'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item)).toList();
+        events.add(AuditEvent(
+          event: 'Ciclo cerrado',
+          userId: actorUid,
+          userName: 'Administración',
+          dateTime: now,
+          version: version,
+          previousState: previousState,
+          newState: 'CICLO_CERRADO',
+          observation: 'El ciclo "$name" fue eliminado del catálogo. Se conserva el trámite como información histórica.',
+        ).toMap());
+        batch.update(document.reference, {
+          'state': 'CICLO_CERRADO',
+          'stateBeforeCycleClosure': previousState,
+          'cycleClosedAt': now,
+          'cycleClosedBy': actorUid,
+          'events': events,
+          'updatedAt': now,
+        });
+      }
+      await batch.commit();
+    }
+
+    // El período se retira del catálogo solo después de cerrar todos sus trámites.
+    // Las reservas y disponibilidades no se borran: conservan la evidencia histórica.
+    final currentRef = _firestore.collection('periods').doc('current');
+    final currentSnapshot = await currentRef.get();
+    if ((currentSnapshot.data()?['periodId'] ?? '').toString() == id) {
+      final next = periods.where((item) =>
+          (item['id'] ?? item['periodId'] ?? '').toString() != id &&
+          item['active'] == true).toList()
+        ..sort((a, b) => (b['startDate'] ?? '').toString()
+            .compareTo((a['startDate'] ?? '').toString()));
+      if (next.isEmpty) {
+        await currentRef.delete();
+      } else {
+        final selected = next.first;
+        await currentRef.set({
+          'periodId': selected['id'] ?? selected['periodId'],
+          'name': selected['name'],
+          'active': selected['active'] == true,
+          'startDate': selected['startDate'] ?? '',
+          'endDate': selected['endDate'] ?? '',
+          'updatedAt': now,
+        });
+      }
+    }
+    await _firestore.collection('periods').doc(id).delete();
+  }
+
+  /// Elimina una unidad académica que no tenga perfiles ni declaraciones.
+  /// Comprueba las referencias para conservar la trazabilidad histórica.
+  /// Evita dejar usuarios vinculados a una unidad inexistente.
+  Future<void> deleteUnit(String name) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) throw Exception('Seleccione una unidad válida.');
+    if (!useFirebase) {
+      final declarations = await _readLocal();
+      if (declarations.any((item) => _unitKey(item.unit) == _unitKey(cleanName))) {
+        throw Exception('No se puede eliminar la unidad porque tiene declaraciones asociadas.');
+      }
+      final prefs = await SharedPreferences.getInstance();
+      final units = prefs.getStringList(_localUnitsKey) ?? <String>[];
+      units.removeWhere((item) => _unitKey(item) == _unitKey(cleanName));
+      await prefs.setStringList(_localUnitsKey, units);
+      return;
+    }
+    final users = await _firestore.collection('users').where('unit', isEqualTo: cleanName).limit(1).get();
+    final declarations = await _firestore.collection('declarations').where('unit', isEqualTo: cleanName).limit(1).get();
+    if (users.docs.isNotEmpty || declarations.docs.isNotEmpty) {
+      throw Exception('No se puede eliminar la unidad porque tiene usuarios o declaraciones asociadas.');
+    }
+    final id = _unitId(cleanName);
+    await _firestore.collection('units').doc(id).delete();
+  }
 
   /// Identifica si el texto corresponde al nombre de una sede.
   /// Compara el valor normalizado con las sedes conocidas.
@@ -380,9 +840,12 @@ class DeclarationRepository {
     required bool active,
   }) async {
     final cleanName = name.trim().replaceAll(RegExp(r'\s+'), ' ');
-    const campusNames = {'sur': 'Sede del Sur', 'pacifico': 'Sede del Pacífico'};
     if (cleanName.isEmpty) throw Exception('Digite el nombre del aula.');
-    if (!campusNames.containsKey(campusId)) throw Exception('Seleccione una sede válida.');
+    await ensureDefaultCampuses();
+    final campuses = await listCampuses();
+    final campus = campuses.where((item) => item['id'] == campusId).toList();
+    if (campus.isEmpty) throw Exception('Seleccione una sede activa del catálogo.');
+    final campusName = (campus.first['name'] ?? '').toString();
     if (capacity < 1 || capacity > 500) throw Exception('La capacidad debe ser entre 1 y 500 personas.');
     // Todas las aulas comparten el horario institucional fijo: lunes a sábado, 07:00–20:00.
     final fixedHours = _fixedClassroomHours;
@@ -402,7 +865,7 @@ class DeclarationRepository {
       'id': roomId,
       'name': cleanName,
       'campusId': campusId,
-      'campusName': campusNames[campusId],
+      'campusName': campusName,
       'building': building.trim(),
       'capacity': capacity,
       'weeklyHours': fixedHours.map((slot) => Map<String, String>.from(slot)).toList(),
@@ -470,7 +933,196 @@ class DeclarationRepository {
         throw Exception('No se puede mover el aula a otra sede porque tiene horarios aprobados.');
       }
       _checkRequestAgainstRoom(request, proposedRoom, requests);
+      await _checkRequestAgainstManualBlocks(request);
     }
+  }
+
+  /// Consulta bloqueos administrativos de una o varias franjas de aula.
+  /// Filtra por sede y aula, conservando bloqueos activos del catálogo.
+  /// Devuelve registros mínimos para representar la agenda.
+  Future<List<Map<String, dynamic>>> listClassroomScheduleBlocks({
+    required String campusId,
+    required String classroomId,
+    bool includeInactive = false,
+  }) async {
+    if (!useFirebase) {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_localClassroomBlocksKey);
+      final items = raw == null ? <Map<String, dynamic>>[] : (jsonDecode(raw) as List)
+          .whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+      return items.where((item) =>
+          (includeInactive || item['active'] == true) &&
+          item['campusId'] == campusId && item['classroomId'] == classroomId).toList();
+    }
+    // Una sola condición evita depender de índices compuestos adicionales.
+    // El filtro de aula y estado se aplica después de limitar por sede.
+    final snapshot = await _firestore.collection('classroomScheduleBlocks')
+        .where('campusId', isEqualTo: campusId)
+        .get();
+    return snapshot.docs
+        .map((doc) => <String, dynamic>{'id': doc.id, ...doc.data()})
+        .where((item) => item['classroomId'] == classroomId &&
+            (includeInactive || item['active'] == true))
+        .toList();
+  }
+
+  /// Comprueba que una solicitud no se cruce con bloqueos administrativos.
+  /// Compara sede, aula, ciclo, día e intervalos de todas las franjas.
+  /// Se ejecuta antes de guardar o enviar una reserva pendiente o aprobada.
+  Future<void> _checkRequestAgainstManualBlocks(Map<String, dynamic> request) async {
+    if (!['PENDIENTE', 'APROBADA'].contains(request['status'])) return;
+    final campusId = (request['campusId'] ?? '').toString().trim();
+    final classroomId = (request['classroomId'] ?? '').toString().trim();
+    if (campusId.isEmpty || classroomId.isEmpty) return;
+    final periodId = _effectivePeriodId(request);
+    final blocks = await listClassroomScheduleBlocks(
+      campusId: campusId,
+      classroomId: classroomId,
+    );
+    for (final block in blocks) {
+      final blockPeriodId = _effectivePeriodId(block);
+      if (periodId.isNotEmpty && blockPeriodId.isNotEmpty && periodId != blockPeriodId) continue;
+      final blockedStart = _timeToMinutes((block['startTime'] ?? '').toString());
+      final blockedEnd = _timeToMinutes((block['endTime'] ?? '').toString());
+      if (blockedStart < 0 || blockedEnd <= blockedStart) continue;
+      final slots = ((request['weeklyHours'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((slot) => Map<String, String>.from(
+                slot.map((key, value) => MapEntry(key.toString(), value.toString())),
+              ));
+      for (final slot in slots) {
+        if ((slot['day'] ?? '') != (block['day'] ?? '')) continue;
+        final start = _timeToMinutes(slot['startTime'] ?? '');
+        final end = _timeToMinutes(slot['endTime'] ?? '');
+        if (start >= 0 && end > start && start < blockedEnd && end > blockedStart) {
+          throw Exception(
+            'El aula ${block['classroomName'] ?? classroomId} tiene un bloqueo administrativo el ${block['day']} de ${block['startTime']} a ${block['endTime']}. Motivo: ${block['reason'] ?? 'No indicado'}.',
+          );
+        }
+      }
+    }
+  }
+
+  /// Registra un bloqueo administrativo de una hora en el aula.
+  /// Rechaza bloques reservados y bloqueos que ya se encuentran activos.
+  /// Conserva el motivo, el responsable y el período del bloqueo.
+  Future<void> createClassroomScheduleBlock({
+    required String campusId,
+    required String classroomId,
+    required String classroomName,
+    required String periodId,
+    required String periodName,
+    required String day,
+    required String startTime,
+    required String endTime,
+    required String reason,
+    required AppUser actor,
+  }) async {
+    _ensureClassroomScheduleManager(actor, campusId);
+    if (reason.trim().isEmpty) throw Exception('Indique el motivo del bloqueo.');
+    if (!_classroomDays.contains(day)) throw Exception('Seleccione un día válido.');
+    final start = _timeToMinutes(startTime);
+    final end = _timeToMinutes(endTime);
+    if (start < 420 || end > 1200 || end <= start || start == 720 || (start < 780 && end > 720)) {
+      throw Exception('El bloqueo debe estar dentro del horario institucional y no puede incluir el descanso de 12:00 a 13:00.');
+    }
+    final campuses = await listCampuses();
+    if (!campuses.any((item) => item['id'] == campusId && item['active'] == true)) {
+      throw Exception('No se pueden crear bloqueos en una sede inactiva.');
+    }
+    final rooms = await listClassrooms(campusId: campusId, activeOnly: false);
+    final room = rooms.where((item) => item['id'] == classroomId).toList();
+    if (room.isEmpty) throw Exception('El aula seleccionada ya no existe.');
+    if (room.first['active'] != true) throw Exception('No se pueden bloquear horas de un aula inactiva.');
+    final availability = await listClassroomAvailability(campusId: campusId, classroomId: classroomId);
+    for (final reservation in availability.where((item) => ['PENDIENTE', 'APROBADA'].contains(item['status']))) {
+      final reservationPeriod = (reservation['periodId'] ?? '').toString();
+      if (reservationPeriod.isNotEmpty && reservationPeriod != periodId) continue;
+      for (final slot in _mapSlots(reservation['weeklyHours'])) {
+        if (slot['day'] != day) continue;
+        final reservedStart = _timeToMinutes(slot['startTime'] ?? '');
+        final reservedEnd = _timeToMinutes(slot['endTime'] ?? '');
+        if (start < reservedEnd && end > reservedStart) {
+          throw Exception('No se puede bloquear este horario: ya existe una reserva pendiente o aprobada.');
+        }
+      }
+    }
+    final currentBlocks = await listClassroomScheduleBlocks(campusId: campusId, classroomId: classroomId);
+    for (final block in currentBlocks.where((item) => (item['periodId'] ?? '') == periodId && item['day'] == day)) {
+      final blockedStart = _timeToMinutes((block['startTime'] ?? '').toString());
+      final blockedEnd = _timeToMinutes((block['endTime'] ?? '').toString());
+      if (start < blockedEnd && end > blockedStart) throw Exception('Ese horario ya tiene un bloqueo administrativo.');
+    }
+    final now = DateTime.now().toIso8601String();
+    final blockId = '${classroomId}_${periodId}_${day}_${startTime}_${DateTime.now().microsecondsSinceEpoch}'.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '-');
+    final data = <String, dynamic>{
+      'campusId': campusId,
+      'classroomId': classroomId,
+      'classroomName': classroomName,
+      'periodId': periodId,
+      'period': periodName,
+      'day': day,
+      'startTime': startTime,
+      'endTime': endTime,
+      'reason': reason.trim(),
+      'active': true,
+      'createdAt': now,
+      'createdBy': actor.uid,
+      'createdByName': actor.name,
+      'updatedAt': now,
+    };
+    if (!useFirebase) {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_localClassroomBlocksKey);
+      final items = raw == null ? <Map<String, dynamic>>[] : (jsonDecode(raw) as List)
+          .whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+      items.add({'id': blockId, ...data});
+      await prefs.setString(_localClassroomBlocksKey, jsonEncode(items));
+      return;
+    }
+    await _firestore.collection('classroomScheduleBlocks').doc(blockId).set(data);
+  }
+
+  /// Libera un bloqueo administrativo sin eliminar su historial.
+  /// Registra quién liberó la franja y el motivo del cambio.
+  /// Mantiene la trazabilidad para futuras consultas de auditoría.
+  Future<void> releaseClassroomScheduleBlock({
+    required String blockId,
+    required String reason,
+    required AppUser actor,
+  }) async {
+    if (reason.trim().isEmpty) throw Exception('Indique el motivo por el que se libera el horario.');
+    final now = DateTime.now().toIso8601String();
+    if (!useFirebase) {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_localClassroomBlocksKey);
+      final items = raw == null ? <Map<String, dynamic>>[] : (jsonDecode(raw) as List)
+          .whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+      final index = items.indexWhere((item) => item['id'] == blockId);
+      if (index < 0) throw Exception('El bloqueo ya no existe.');
+      _ensureClassroomScheduleManager(actor, (items[index]['campusId'] ?? '').toString());
+      if (items[index]['active'] != true) throw Exception('El bloqueo ya no está activo.');
+      items[index]['active'] = false;
+      items[index]['releasedAt'] = now;
+      items[index]['releasedBy'] = actor.uid;
+      items[index]['releasedByName'] = actor.name;
+      items[index]['releaseReason'] = reason.trim();
+      items[index]['updatedAt'] = now;
+      await prefs.setString(_localClassroomBlocksKey, jsonEncode(items));
+      return;
+    }
+    final reference = _firestore.collection('classroomScheduleBlocks').doc(blockId);
+    final snapshot = await reference.get();
+    if (!snapshot.exists || snapshot.data()?['active'] != true) throw Exception('El bloqueo ya no está activo.');
+    _ensureClassroomScheduleManager(actor, (snapshot.data()?['campusId'] ?? '').toString());
+    await reference.update({
+      'active': false,
+      'releasedAt': now,
+      'releasedBy': actor.uid,
+      'releasedByName': actor.name,
+      'releaseReason': reason.trim(),
+      'updatedAt': now,
+    });
   }
 
   /// Consulta las solicitudes de aula permitidas para el usuario.
@@ -546,13 +1198,12 @@ class DeclarationRepository {
     required AppUser actor,
     required String reason,
   }) async {
-    if (actor.role == UserRole.declarant) {
-      throw Exception('Los profesores no pueden retirar horarios aprobados.');
+    if (actor.role != UserRole.admin &&
+        actor.role != UserRole.supervisor &&
+        actor.role != UserRole.hr) {
+      throw Exception('No tiene permisos para liberar horarios de aulas.');
     }
-    if (actor.role != UserRole.admin && actor.role != UserRole.supervisor && actor.role != UserRole.hr) {
-      throw Exception('No tiene permisos para retirar horarios de aulas.');
-    }
-    if (reason.trim().isEmpty) throw Exception('Indique el motivo por el que se retira el horario.');
+    if (reason.trim().isEmpty) throw Exception('Indique el motivo por el que se libera el horario.');
     final now = DateTime.now().toIso8601String();
 
     if (!useFirebase) {
@@ -565,40 +1216,12 @@ class DeclarationRepository {
       if (index < 0) throw Exception('No se encontró la solicitud.');
       final request = requests[index];
       _checkScheduleRemovalPermission(request, actor);
-      if (!['PENDIENTE', 'APROBADA'].contains(request['status'])) throw Exception('Solo se pueden retirar bloques de una solicitud pendiente o aprobada.');
-      final blocks = _mapSlots(request['weeklyHours']);
-      final blockIndex = blocks.indexWhere((item) => _sameSlot(item, slot));
-      if (blockIndex < 0) throw Exception('Ese bloque ya no está reservado. Actualice la pantalla.');
-      final original = _mapSlots(request['requestedWeeklyHours'] ?? request['weeklyHours']);
-      final removed = _mapRecords(request['removedSlots']);
-      removed.add({...slot, 'removedAt': now, 'removedBy': actor.uid, 'removedByName': actor.name, 'reason': reason.trim()});
-      blocks.removeAt(blockIndex);
-      request['requestedWeeklyHours'] = original;
-      request['weeklyHours'] = blocks;
-      request['removedSlots'] = removed;
-      request['updatedAt'] = now;
-      await prefs.setString(_localClassroomRequestsKey, jsonEncode(requests));
-      return;
-    }
-
-    final requestRef = _firestore.collection('classroomRequests').doc(requestId);
-    final availabilityRef = _firestore.collection('classroomAvailability').doc(requestId);
-    await _firestore.runTransaction((transaction) async {
-      final requestSnapshot = await transaction.get(requestRef);
-      final availabilitySnapshot = await transaction.get(availabilityRef);
-      if (!requestSnapshot.exists) throw Exception('No se encontró la solicitud.');
-      if (!availabilitySnapshot.exists) throw Exception('No existe el registro de disponibilidad. Actualice las reglas y sincronice las solicitudes desde Aulas.');
-      final preRequest = requestSnapshot.data()!;
-      final roomId = (preRequest['classroomId'] ?? '').toString();
-      final lockRef = _firestore.collection('classroomLocks').doc(roomId);
-      final lockSnapshot = await transaction.get(lockRef);
-      final request = <String, dynamic>{'id': requestSnapshot.id, ...requestSnapshot.data()!};
-      _checkScheduleRemovalPermission(request, actor);
-      if (!['PENDIENTE', 'APROBADA'].contains(request['status'])) throw Exception('Solo se pueden retirar bloques de una solicitud pendiente o aprobada.');
+      if (!['PENDIENTE', 'APROBADA'].contains(request['status'])) {
+        throw Exception('Solo se pueden liberar bloques de una solicitud pendiente o aprobada.');
+      }
 
       final currentBlocks = _mapSlots(request['weeklyHours']);
-      final blockIndex = currentBlocks.indexWhere((item) => _sameSlot(item, slot));
-      if (blockIndex < 0) throw Exception('Ese bloque ya no está reservado. Actualice la pantalla.');
+      final updatedBlocks = _subtractScheduleInterval(currentBlocks, slot);
       final originalBlocks = _mapSlots(request['requestedWeeklyHours'] ?? request['weeklyHours']);
       final removedBlocks = _mapRecords(request['removedSlots']);
       removedBlocks.add({
@@ -610,11 +1233,56 @@ class DeclarationRepository {
         'removedByName': actor.name,
         'reason': reason.trim(),
       });
-      currentBlocks.removeAt(blockIndex);
+      request['requestedWeeklyHours'] = originalBlocks;
+      request['weeklyHours'] = updatedBlocks;
+      request['removedSlots'] = removedBlocks;
+      request['lastRemovalAt'] = now;
+      request['lastRemovalBy'] = actor.uid;
+      request['lastRemovalByName'] = actor.name;
+      request['lastRemovalReason'] = reason.trim();
+      request['updatedAt'] = now;
+      await prefs.setString(_localClassroomRequestsKey, jsonEncode(requests));
+      return;
+    }
+
+    final requestRef = _firestore.collection('classroomRequests').doc(requestId);
+    final availabilityRef = _firestore.collection('classroomAvailability').doc(requestId);
+    await _firestore.runTransaction((transaction) async {
+      final requestSnapshot = await transaction.get(requestRef);
+      final availabilitySnapshot = await transaction.get(availabilityRef);
+      if (!requestSnapshot.exists) throw Exception('No se encontró la solicitud.');
+      if (!availabilitySnapshot.exists) {
+        throw Exception('No existe el registro de disponibilidad. Actualice las reglas y sincronice las solicitudes desde Aulas.');
+      }
+      final preRequest = requestSnapshot.data()!;
+      final roomId = (preRequest['classroomId'] ?? '').toString();
+      final campusId = (preRequest['campusId'] ?? '').toString();
+      _ensureClassroomScheduleManager(actor, campusId);
+      final lockRef = _firestore.collection('classroomLocks').doc(roomId);
+      final lockSnapshot = await transaction.get(lockRef);
+      final request = <String, dynamic>{'id': requestSnapshot.id, ...preRequest};
+      _checkScheduleRemovalPermission(request, actor);
+      if (!['PENDIENTE', 'APROBADA'].contains(request['status'])) {
+        throw Exception('Solo se pueden liberar bloques de una solicitud pendiente o aprobada.');
+      }
+
+      final currentBlocks = _mapSlots(request['weeklyHours']);
+      final updatedBlocks = _subtractScheduleInterval(currentBlocks, slot);
+      final originalBlocks = _mapSlots(request['requestedWeeklyHours'] ?? request['weeklyHours']);
+      final removedBlocks = _mapRecords(request['removedSlots']);
+      removedBlocks.add({
+        'day': slot['day'],
+        'startTime': slot['startTime'],
+        'endTime': slot['endTime'],
+        'removedAt': now,
+        'removedBy': actor.uid,
+        'removedByName': actor.name,
+        'reason': reason.trim(),
+      });
 
       transaction.update(requestRef, {
         'requestedWeeklyHours': originalBlocks,
-        'weeklyHours': currentBlocks,
+        'weeklyHours': updatedBlocks,
         'removedSlots': removedBlocks,
         'lastRemovalAt': now,
         'lastRemovalBy': actor.uid,
@@ -623,12 +1291,12 @@ class DeclarationRepository {
         'updatedAt': now,
       });
       transaction.update(availabilityRef, {
-        'weeklyHours': currentBlocks,
+        'weeklyHours': updatedBlocks,
         'updatedAt': now,
       });
       final lockRevision = (lockSnapshot.data()?['revision'] as num?)?.toInt() ?? 0;
       transaction.set(lockRef, {
-        'campusId': request['campusId'],
+        'campusId': campusId,
         'classroomId': roomId,
         'revision': lockRevision + 1,
         'lastRequestId': requestId,
@@ -637,9 +1305,78 @@ class DeclarationRepository {
     });
   }
 
+  /// Resta una franja seleccionada de un bloque reservado.
+  /// Divide el intervalo original cuando la liberación es parcial.
+  /// Devuelve los segmentos que siguen ocupados en el aula.
+  List<Map<String, String>> _subtractScheduleInterval(
+    List<Map<String, String>> currentBlocks,
+    Map<String, String> selected,
+  ) {
+    final day = (selected['day'] ?? '').trim();
+    final selectedStart = _timeToMinutes(selected['startTime'] ?? '');
+    final selectedEnd = _timeToMinutes(selected['endTime'] ?? '');
+    if (day.isEmpty || selectedStart < 0 || selectedEnd <= selectedStart) {
+      throw Exception('Seleccione una franja horaria válida para liberar.');
+    }
+    final updated = <Map<String, String>>[];
+    var found = false;
+    for (final block in currentBlocks) {
+      if (block['day'] != day) {
+        updated.add(Map<String, String>.from(block));
+        continue;
+      }
+      final blockStart = _timeToMinutes(block['startTime'] ?? '');
+      final blockEnd = _timeToMinutes(block['endTime'] ?? '');
+      final contained = selectedStart >= blockStart && selectedEnd <= blockEnd;
+      if (!contained) {
+        updated.add(Map<String, String>.from(block));
+        continue;
+      }
+      if (found) throw Exception('La franja seleccionada coincide con más de un bloque. Actualice la agenda.');
+      found = true;
+      if (blockStart < selectedStart) {
+        updated.add({
+          'day': day,
+          'startTime': _minutesToTime(blockStart),
+          'endTime': _minutesToTime(selectedStart),
+        });
+      }
+      if (selectedEnd < blockEnd) {
+        updated.add({
+          'day': day,
+          'startTime': _minutesToTime(selectedEnd),
+          'endTime': _minutesToTime(blockEnd),
+        });
+      }
+    }
+    if (!found) {
+      throw Exception('La hora seleccionada no está completamente dentro de una reserva vigente. Actualice la agenda.');
+    }
+    return updated;
+  }
+
+  /// Convierte minutos desde medianoche al formato de hora institucional.
+  /// Conserva dos dígitos para horas y minutos.
+  /// Devuelve el texto listo para guardar en los bloques horarios.
+  String _minutesToTime(int value) =>
+      '${(value ~/ 60).toString().padLeft(2, '0')}:${(value % 60).toString().padLeft(2, '0')}';
+
   /// Gestiona la operación check Schedule Removal Permission.
   /// Valida los parámetros y las condiciones necesarias para realizar la operación.
   /// Guarda o devuelve el resultado requerido por las demás capas del sistema.
+  /// Comprueba qué roles pueden administrar la agenda de aulas.
+  /// Limita a superiores y RR. HH. a su propia sede.
+  /// Mantiene el acceso global únicamente para Administración.
+  void _ensureClassroomScheduleManager(AppUser actor, String campusId) {
+    final allowed = actor.role == UserRole.admin ||
+        actor.role == UserRole.supervisor ||
+        actor.role == UserRole.hr;
+    if (!allowed) throw Exception('Solo Administración, superiores y RR. HH. pueden administrar horarios de aulas.');
+    if (actor.role != UserRole.admin && actor.campusId != campusId) {
+      throw Exception('Solo puede administrar horarios de aulas de su sede.');
+    }
+  }
+
   void _checkScheduleRemovalPermission(Map<String, dynamic> request, AppUser actor) {
     if (actor.role == UserRole.supervisor && request['supervisorUid'] != actor.uid) {
       throw Exception('Solo puede modificar horarios de los profesores que tiene asignados.');
@@ -741,8 +1478,12 @@ class DeclarationRepository {
         final requestPeriod = _effectivePeriodId(request);
         final otherPeriod = _effectivePeriodId(other);
         if (requestPeriod != otherPeriod && (requestPeriod.isNotEmpty || otherPeriod.isNotEmpty)) continue;
-        final sameRoom = other['classroomId'] == request['classroomId'];
-        final sameProfessor = other['ownerUid'] == request['ownerUid'];
+        final otherClassroomId = (other['classroomId'] ?? '').toString().trim();
+        final requestedClassroomId = (request['classroomId'] ?? '').toString().trim();
+        final otherOwnerUid = (other['ownerUid'] ?? '').toString().trim();
+        final requestedOwnerUid = (request['ownerUid'] ?? '').toString().trim();
+        final sameRoom = otherClassroomId.isNotEmpty && otherClassroomId == requestedClassroomId;
+        final sameProfessor = otherOwnerUid.isNotEmpty && requestedOwnerUid.isNotEmpty && otherOwnerUid == requestedOwnerUid;
         if (!sameRoom && !sameProfessor) continue;
         final otherSlots = ((other['weeklyHours'] as List?) ?? const [])
             .whereType<Map>().map((item) => Map<String, String>.from(item.map((key, value) => MapEntry(key.toString(), value.toString()))));
@@ -752,9 +1493,9 @@ class DeclarationRepository {
           final occupiedEnd = _timeToMinutes(occupied['endTime'] ?? '');
           if (start < occupiedEnd && end > occupiedStart) {
             if (sameRoom) {
-              throw Exception('El aula que solicitaste no está disponible en ese horario o ya fue solicitada.');
+              throw Exception('El aula seleccionada ya tiene una reserva pendiente o aprobada el ${slot['day']} de ${occupied['startTime']} a ${occupied['endTime']}.');
             }
-            throw Exception('El profesor ya tiene otra solicitud de horario que se cruza el ${slot['day']}.');
+            throw Exception('Tu horario como profesor se cruza con otra declaración el ${slot['day']} de ${occupied['startTime']} a ${occupied['endTime']}, aunque el aula seleccionada esté libre.');
           }
         }
       }
@@ -780,7 +1521,9 @@ class DeclarationRepository {
   Future<void> addUnit(String name) async {
     final cleanName = name.trim();
     if (cleanName.isEmpty) throw Exception('Digite el nombre de la unidad.');
-    if (_isCampusName(cleanName)) {
+    await ensureDefaultCampuses();
+    final campusNames = await listCampuses(includeInactive: true);
+    if (_isCampusName(cleanName) || campusNames.any((item) => _unitKey((item['name'] ?? '').toString()) == _unitKey(cleanName))) {
       throw Exception('No registre una sede como unidad académica. La sede se asigna al perfil del usuario.');
     }
     if (!useFirebase) {
@@ -854,10 +1597,8 @@ class DeclarationRepository {
     final cleanPassword = password;
     final cleanRole = role.trim().toLowerCase();
     final cleanUnit = cleanRole == 'admin' ? 'Administración general' : unit.trim();
-    const campuses = <String, String>{
-      'sur': 'Sede del Sur',
-      'pacifico': 'Sede del Pacífico',
-    };
+    await ensureDefaultCampuses();
+    final campuses = await listCampuses();
     const allowedRoles = <String>{'declarant', 'supervisor', 'hr', 'admin'};
 
     if (cleanName.isEmpty) throw Exception('Digite el nombre completo.');
@@ -881,8 +1622,9 @@ class DeclarationRepository {
 
     final isAdmin = cleanRole == 'admin';
     final cleanCampusId = isAdmin ? '' : campusId.trim();
-    final cleanCampusName = isAdmin ? '' : (campuses[cleanCampusId] ?? '');
-    if (!isAdmin && cleanCampusName.isEmpty) throw Exception('Seleccione una sede válida.');
+    final campusMatches = campuses.where((item) => item['id'] == cleanCampusId).toList();
+    final cleanCampusName = isAdmin ? '' : (campusMatches.isEmpty ? '' : (campusMatches.first['name'] ?? '').toString());
+    if (!isAdmin && cleanCampusName.isEmpty) throw Exception('Seleccione una sede activa válida.');
 
     final cleanSupervisorUid = cleanRole == 'declarant' ? supervisorUid.trim() : '';
     if (cleanRole == 'declarant') {
@@ -1060,6 +1802,12 @@ class DeclarationRepository {
     if (!isAdmin && (campusId.trim().isEmpty || campusName.trim().isEmpty)) {
       throw Exception('Seleccione la sede del usuario.');
     }
+    if (!isAdmin) {
+      final campuses = await listCampuses();
+      if (!campuses.any((item) => item['id'] == campusId.trim())) {
+        throw Exception('La sede seleccionada no está activa o ya no existe.');
+      }
+    }
     final cleanName = name.trim();
     if (cleanName.isEmpty) throw Exception('Digite el nombre completo.');
     if (normalizedRole == 'declarant' && cleanIdentification.isEmpty) {
@@ -1088,6 +1836,20 @@ class DeclarationRepository {
     await _firestore.collection('users').doc(uid).update(updates);
   }
 
+  /// Desactiva el acceso de una cuenta sin borrar su identidad histórica.
+  /// Conserva el perfil para mantener la autoría de declaraciones y firmas.
+  /// Permite reactivar la cuenta desde la administración cuando sea necesario.
+  Future<void> setUserProfileActive(String uid, bool active) async {
+    if (!useFirebase) throw Exception('Esta acción requiere Firebase.');
+    if (uid.trim().isEmpty) throw Exception('Seleccione un usuario válido.');
+    await _firestore.collection('users').doc(uid).update({
+      'active': active,
+      'updatedAt': DateTime.now().toIso8601String(),
+      if (!active) 'deactivatedAt': DateTime.now().toIso8601String(),
+      if (active) 'deactivatedAt': FieldValue.delete(),
+    });
+  }
+
   /// Obtiene las declaraciones visibles para el usuario y su rol.
   /// Filtra los trámites por propiedad, sede, unidad y asignación.
   /// Devuelve la lista que muestran las bandejas de la aplicación.
@@ -1105,7 +1867,7 @@ class DeclarationRepository {
             return item.supervisorUid == user.uid &&
                 item.unit.trim() == user.unit.trim() &&
                 user.unit.trim().isNotEmpty &&
-                ['PENDIENTE_FIRMA_SUPERIOR', 'FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH', 'DEVUELTA'].contains(item.state);
+                ['PENDIENTE_FIRMA_SUPERIOR', 'FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH', 'DEVUELTA', 'CICLO_CERRADO'].contains(item.state);
           case UserRole.hr:
           case UserRole.admin:
             return true;
@@ -1130,7 +1892,7 @@ class DeclarationRepository {
       query = query
           .where('supervisorUid', isEqualTo: user.uid)
           .where('unit', isEqualTo: user.unit.trim())
-          .where('state', whereIn: ['PENDIENTE_FIRMA_SUPERIOR', 'FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH', 'DEVUELTA']);
+          .where('state', whereIn: ['PENDIENTE_FIRMA_SUPERIOR', 'FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH', 'DEVUELTA', 'CICLO_CERRADO']);
     }
     final snapshot = await query.get();
     final result = snapshot.docs
@@ -1189,6 +1951,8 @@ class DeclarationRepository {
       throw Exception('Su perfil no tiene una sede asignada. No se guardó el borrador.');
     }
 
+    await ensureCampusActive(campusId);
+
     for (final appointment in appointments) {
       if (appointment.blocks.isNotEmpty && appointment.classroomId.trim().isEmpty) {
         throw Exception('Seleccione un aula del catálogo para cada nombramiento antes de guardar.');
@@ -1203,12 +1967,42 @@ class DeclarationRepository {
     try {
       rooms = await listClassrooms(campusId: campusId, activeOnly: true);
       if (useFirebase) {
+        // El índice compartido permite revisar las aulas de la sede sin leer
+        // información privada de otros profesores. La consulta adicional solo
+        // obtiene las solicitudes del propietario autenticado para detectar sus
+        // propios traslapes entre aulas distintas.
         final availability = await _loadClassroomAvailability(campusId: campusId);
         final ownRequests = await _loadOwnedClassroomRequests(
           campusId: campusId,
           ownerUid: ownerUid,
         );
-        requests = [...availability, ...ownRequests];
+        final currentPeriod = await getActivePeriod();
+        final defaultId = (currentPeriod['id'] ?? currentPeriod['periodId'] ?? '').toString();
+        final defaultName = (currentPeriod['name'] ?? '').toString();
+        final merged = <String, Map<String, dynamic>>{};
+        for (final item in availability) {
+          final id = (item['requestId'] ?? item['id'] ?? '').toString();
+          if (id.isEmpty) continue;
+          merged[id] = <String, dynamic>{...item, 'id': id};
+        }
+        for (final item in ownRequests) {
+          final id = (item['id'] ?? item['requestId'] ?? '').toString();
+          if (id.isEmpty) continue;
+          final storedPeriod = (item['period'] ?? item['periodName'] ?? '').toString().trim();
+          final storedPeriodId = (item['periodId'] ?? '').toString().trim();
+          merged[id] = <String, dynamic>{
+            ...?merged[id],
+            ...item,
+            'id': id,
+            'periodId': storedPeriodId.isNotEmpty
+                ? storedPeriodId
+                : storedPeriod.isNotEmpty
+                    ? _periodId(storedPeriod)
+                    : defaultId,
+            'period': storedPeriod.isNotEmpty ? storedPeriod : defaultName,
+          };
+        }
+        requests = merged.values.toList();
       } else {
         final allRequests = await _loadAllClassroomRequests(campusId: campusId);
         final currentPeriod = await getActivePeriod();
@@ -1223,21 +2017,28 @@ class DeclarationRepository {
     } on FirebaseException catch (error) {
       if (error.code == 'permission-denied') {
         throw Exception(
-          'No se pudo comprobar la disponibilidad por permisos de Firestore. '
-          'No se guardó el borrador. Publique firestore.rules y confirme que '
-          'el perfil esté activo y tenga el campusId correcto.',
+          'Firestore rechazó una consulta necesaria para validar el aula. '
+          'No se guardó el borrador. Verifique que las reglas publicadas permitan '
+          'leer classroomAvailability y classrooms de la misma sede, y que el perfil '
+          'esté activo con campusId correcto. No se consultan solicitudes privadas de otros profesores.',
         );
       }
       rethrow;
     }
 
-    // A pending or approved request blocks even when it belongs to the declaration
-    // currently being edited; only the exact request document is ignored by the checker.
-    final blockingRequests = requests.where((request) =>
-        ['PENDIENTE', 'APROBADA'].contains(request['status']) &&
-        !((request['reservationType'] == 'DRAFT' || request['draftReservation'] == true) &&
-          declarationId.trim().isNotEmpty &&
-          request['declarationId'] == declarationId.trim())).toList();
+    // Al editar o corregir una declaración, sus reservas anteriores no deben
+    // competir contra los nuevos bloques del mismo trámite. Se excluye el trámite
+    // completo, no solamente sus retenciones temporales, porque el controlador
+    // vuelve a comprobar la disponibilidad antes de persistir el cambio.
+    final currentDeclarationId = declarationId.trim();
+    final blockingRequests = requests.where((request) {
+      if (!['PENDIENTE', 'APROBADA'].contains(request['status'])) return false;
+      final otherDeclarationId = (request['declarationId'] ?? '').toString().trim();
+      if (currentDeclarationId.isNotEmpty && otherDeclarationId == currentDeclarationId) {
+        return false;
+      }
+      return true;
+    }).toList();
 
     for (final appointment in appointments) {
       if (appointment.blocks.isEmpty) continue;
@@ -1259,6 +2060,7 @@ class DeclarationRepository {
         'status': 'PENDIENTE',
       };
       _checkRequestAgainstRoom(proposed, roomMatches.first, blockingRequests);
+      await _checkRequestAgainstManualBlocks(proposed);
     }
   }
 
@@ -1489,6 +2291,37 @@ class DeclarationRepository {
 
     if (declaration.state == 'DEVUELTA' || declaration.state == 'ANULADA') {
       await _saveReturnedOrCancelledAndReleaseReservations(declaration);
+      return;
+    }
+
+    if (declaration.state == 'VALIDADA') {
+      // La validación solo cambia el estado y añade un evento.
+      // Se utiliza una actualización parcial para conservar exactamente los
+      // mapas históricos que ya están guardados en Firestore. Al reconstruir
+      // el documento completo, los campos antiguos con valores predeterminados
+      // podían cambiar de forma y hacer fallar sameDeclarationContent().
+      if (declaration.events.isEmpty) {
+        throw Exception('No se pudo registrar la validación porque falta el evento de auditoría.');
+      }
+      final validationEvent = declaration.events.last.toMap();
+      try {
+        await _firestore.collection('declarations').doc(declaration.id).update({
+          'state': 'VALIDADA',
+          'updatedAt': declaration.updatedAt,
+          'currentResponsible': declaration.currentResponsible,
+          'events': FieldValue.arrayUnion([validationEvent]),
+        });
+      } on FirebaseException catch (error) {
+        if (error.code == 'permission-denied') {
+          throw Exception(
+            'Firestore rechazó el cambio del borrador a VALIDADA. '
+            'La actualización conserva los datos del trámite y solo agrega el evento de auditoría. '
+            'Verifique que firestore.rules publicado permita la transición BORRADOR → VALIDADA '
+            'para el propietario activo de esta sede.',
+          );
+        }
+        rethrow;
+      }
       return;
     }
 
@@ -1888,9 +2721,12 @@ class DeclarationRepository {
       final active = <Map<String, dynamic>>[
         ...availability,
         ...ownRequests,
-      ].where((item) =>
-        ['PENDIENTE', 'APROBADA'].contains(item['status']) &&
-        !(item['reservationType'] == 'DRAFT' && item['declarationId'] == declaration.id)).toList();
+      ].where((item) {
+        final sameDeclaration =
+            (item['declarationId'] ?? '').toString().trim() == declaration.id.trim();
+        return ['PENDIENTE', 'APROBADA'].contains(item['status']) &&
+            !sameDeclaration;
+      }).toList();
 
       for (final proposal in proposed) {
         final roomMatches = rooms.where((room) => room['id'] == proposal['classroomId']);
@@ -1900,6 +2736,7 @@ class DeclarationRepository {
           roomMatches.first,
           [...active, ...proposed.where((other) => other['requestId'] != proposal['requestId'])],
         );
+        await _checkRequestAgainstManualBlocks(proposal);
       }
 
       final staleDrafts = currentDrafts.where((item) =>
@@ -2022,7 +2859,7 @@ class DeclarationRepository {
     final defaultPeriodName = (defaultPeriod['name'] ?? '').toString();
     final active = all.where((item) =>
       ['PENDIENTE', 'APROBADA'].contains(item['status']) &&
-      !(item['draftReservation'] == true && item['declarationId'] == declaration.id)).map((item) => <String, dynamic>{
+      (item['declarationId'] ?? '').toString().trim() != declaration.id.trim()).map((item) => <String, dynamic>{
         ...item,
         if ((item['periodId'] ?? '').toString().isEmpty) 'periodId': ((item['period'] ?? item['periodName'] ?? '').toString().isNotEmpty ? _periodId((item['period'] ?? item['periodName']).toString()) : defaultPeriodId),
         if ((item['period'] ?? item['periodName'] ?? '').toString().isEmpty && defaultPeriodName.isNotEmpty) 'period': defaultPeriodName,
@@ -2030,6 +2867,7 @@ class DeclarationRepository {
     for (final proposal in proposals) {
       final room = rooms.firstWhere((item) => item['id'] == proposal['classroomId']);
       _checkRequestAgainstRoom(proposal, room, [...active, ...proposals.where((item) => item['id'] != proposal['id'])]);
+      await _checkRequestAgainstManualBlocks(proposal);
     }
     all.removeWhere((item) => item['draftReservation'] == true && item['declarationId'] == declaration.id);
     all.removeWhere((item) => proposalIds.contains(item['id']));
@@ -2118,9 +2956,10 @@ class DeclarationRepository {
       final existingRequests = [...availability, ...ownRequests];
       final activeRequests = existingRequests.where((request) =>
         ['PENDIENTE', 'APROBADA'].contains(request['status']) &&
-        !(request['reservationType'] == 'DRAFT' && request['declarationId'] == declaration.id)).toList();
+        (request['declarationId'] ?? '').toString().trim() != declaration.id.trim()).toList();
 
       for (final proposed in proposals) {
+        await _checkRequestAgainstManualBlocks(proposed);
         // Only an actual private request document counts as already submitted.
         // A draft hold in classroomAvailability must still be checked and converted.
         final existingSameId = ownRequests.any((item) =>
@@ -2268,8 +3107,8 @@ class DeclarationRepository {
       if ((request['period'] ?? request['periodName'] ?? '').toString().isEmpty && fallbackPeriodName.isNotEmpty) 'period': fallbackPeriodName,
     }).toList();
     final activeRequests = existingRequests.where((request) =>
-        request['status'] == 'PENDIENTE' ||
-        request['status'] == 'APROBADA').toList();
+        (request['status'] == 'PENDIENTE' || request['status'] == 'APROBADA') &&
+        (request['declarationId'] ?? '').toString().trim() != declaration.id.trim()).toList();
 
     // Revisa solicitudes pendientes Y aprobadas antes de guardar cualquiera.
     for (final request in proposed) {
@@ -2287,6 +3126,7 @@ class DeclarationRepository {
         'active': true,
         'weeklyHours': _fixedClassroomHours,
       }, [...activeRequests, ...proposed.where((item) => item['id'] != request['id'])]);
+      await _checkRequestAgainstManualBlocks(request);
     }
 
     final newRequests = proposed.where((request) =>
@@ -2401,9 +3241,12 @@ class DeclarationRepository {
     }
     if (!useFirebase) {
       final requests = await _loadAllClassroomRequests(campusId: campusId);
-      return requests.map((request) => <String, dynamic>{
-        'id': request['id'], ..._availabilityRecord(request),
-      }).toList();
+      return requests
+          .where((request) => (request['campusId'] ?? '').toString() == campusId.trim())
+          .map((request) => <String, dynamic>{
+            'id': request['id'], ..._availabilityRecord(request),
+          })
+          .toList();
     }
     try {
       final indexState = await _firestore.collection('classroomAvailabilityMeta').doc('current').get();
@@ -2443,7 +3286,9 @@ class DeclarationRepository {
     if (ownerUid.trim().isEmpty) return <Map<String, dynamic>>[];
     if (!useFirebase) {
       final requests = await _loadAllClassroomRequests(campusId: campusId);
-      return requests.where((item) => item['ownerUid'] == ownerUid).toList();
+      return requests.where((item) =>
+          item['ownerUid'] == ownerUid &&
+          (item['campusId'] ?? '').toString() == campusId.trim()).toList();
     }
     final snapshot = await _firestore.collection('classroomRequests')
         .where('campusId', isEqualTo: campusId.trim())

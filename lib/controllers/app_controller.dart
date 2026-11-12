@@ -140,8 +140,23 @@ abstract class AppControllerBase extends ChangeNotifier {
   Future<void> _save(Declaration declaration) async {
     errorMessage = null;
     try {
-      await repository.save(declaration);
-      await refresh();
+      try {
+        await repository.save(declaration);
+        debugPrint('[DECLARAHORARIO][SAVE] repository.save completado. Estado: ${declaration.state}');
+      } catch (error, stackTrace) {
+        debugPrint('[DECLARAHORARIO][SAVE] Falló repository.save: $error');
+        debugPrintStack(label: 'Origen del error en repository.save', stackTrace: stackTrace);
+        rethrow;
+      }
+
+      try {
+        await refresh();
+        debugPrint('[DECLARAHORARIO][REFRESH] La lista de declaraciones se actualizó correctamente.');
+      } catch (error, stackTrace) {
+        debugPrint('[DECLARAHORARIO][REFRESH] Falló refresh/listFor después del guardado: $error');
+        debugPrintStack(label: 'Origen del error en refresh/listFor', stackTrace: stackTrace);
+        rethrow;
+      }
     } catch (error) {
       errorMessage = _cleanError(error);
       notifyListeners();

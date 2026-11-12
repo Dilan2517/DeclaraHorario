@@ -56,6 +56,12 @@ service cloud.firestore {
         || (hasRole('hr') && classroomRequest.campusId == userProfile().campusId);
     }
 
+    function canManageCampusSchedule(campusId) {
+      return hasRole('admin')
+        || ((hasRole('supervisor') || hasRole('hr'))
+          && userProfile().campusId == campusId);
+    }
+
     function draftAvailabilityMatches(availabilityId) {
       let declarationData = getAfter(/databases/$(database)/documents/declarations/$(request.resource.data.declarationId)).data;
       let roomData = get(/databases/$(database)/documents/classrooms/$(request.resource.data.classroomId)).data;
@@ -78,6 +84,9 @@ service cloud.firestore {
           || request.resource.data.ownerName == declarationData.ownerName)
         && declarationData.id == request.resource.data.declarationId
         && declarationData.campusId == userProfile().campusId
+        && (request.resource.data.status == 'LIBERADA'
+          || (exists(/databases/$(database)/documents/campuses/$(request.resource.data.campusId))
+            && get(/databases/$(database)/documents/campuses/$(request.resource.data.campusId)).data.active == true))
         && declarationData.state == 'BORRADOR'
         && (request.resource.data.status == 'LIBERADA'
           || (request.resource.data.status == 'PENDIENTE'
@@ -255,6 +264,9 @@ service cloud.firestore {
         && resource.data.campusId == userProfile().campusId
         && resource.data.ownerUid == request.auth.uid
         && sameDeclarationIdentity()
+        && (request.resource.data.state == 'BORRADOR'
+          || (exists(/databases/$(database)/documents/campuses/$(resource.data.campusId))
+            && get(/databases/$(database)/documents/campuses/$(resource.data.campusId)).data.active == true))
         && (
           (resource.data.state == 'BORRADOR'
             && request.resource.data.state in ['BORRADOR', 'VALIDADA'])
@@ -337,6 +349,8 @@ service cloud.firestore {
             && request.resource.data.state == 'FINALIZADA')
           || (resource.data.state == 'FINALIZADA'
             && request.resource.data.state == 'FINALIZADA')
+          || (request.resource.data.state == 'CICLO_CERRADO'
+            && resource.data.state != 'CICLO_CERRADO')
         );
     }
 
@@ -359,21 +373,36 @@ service cloud.firestore {
       allow create, update, delete: if hasRole('admin');
     }
 
+    match /campuses/{campusId} {
+      // Las personas activas consultan el catálogo; los administradores lo mantienen.
+      // El documento _catalog conserva la marca de inicialización y no representa una sede.
+      allow read: if signedIn() && userProfile().active == true;
+      allow create, update: if hasRole('admin') && (
+        (campusId == '_catalog' && request.resource.data.initialized == true)
+        || (campusId != '_catalog'
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.active is bool)
+      );
+      allow delete: if hasRole('admin') && campusId != '_catalog';
+    }
+
     match /classrooms/{classroomId} {
-      // La lectura de aulas queda restringida a la sede del perfil activo.
-      // Las sedes explícitas permiten evaluar consultas filtradas por campusId.
+      // Cada persona puede consultar únicamente las aulas de su sede asignada.
       allow read: if signedIn() && userProfile().active == true && (
-        hasRole('admin')
-        || (userProfile().campusId == 'sur' && resource.data.campusId == 'sur')
-        || (userProfile().campusId == 'pacifico' && resource.data.campusId == 'pacifico')
+        hasRole('admin') || resource.data.campusId == userProfile().campusId
       );
       allow create: if hasRole('admin')
-        && request.resource.data.campusId in ['sur', 'pacifico']
+        && request.resource.data.campusId is string
+        && exists(/databases/$(database)/documents/campuses/$(request.resource.data.campusId))
+        && get(/databases/$(database)/documents/campuses/$(request.resource.data.campusId)).data.active == true
         && request.resource.data.name is string
         && request.resource.data.active is bool
         && request.resource.data.weeklyHours is list;
       allow update: if hasRole('admin')
-        && request.resource.data.campusId in ['sur', 'pacifico']
+        && request.resource.data.campusId is string
+        && exists(/databases/$(database)/documents/campuses/$(request.resource.data.campusId))
+        && get(/databases/$(database)/documents/campuses/$(request.resource.data.campusId)).data.active == true
         && request.resource.data.name is string
         && request.resource.data.active is bool
         && request.resource.data.weeklyHours is list;
@@ -452,6 +481,48 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revision', 'lastRequestId', 'updatedAt'])
         );
 
+      allow delete: if false;
+    }
+
+    // Bloqueos administrativos de franjas específicas de aulas.
+    // No incluyen información personal de profesores y conservan historial al liberarse.
+    match /classroomScheduleBlocks/{blockId} {
+      // Administración, superiores y RR. HH. gestionan bloqueos de su ámbito.
+      // Los bloqueos conservan historial cuando se liberan.
+      allow read: if signedIn() && userProfile().active == true && (
+        hasRole('admin') || resource.data.campusId == userProfile().campusId
+      );
+      allow create: if canManageCampusSchedule(request.resource.data.campusId)
+        && request.resource.data.campusId is string
+        && request.resource.data.classroomId is string
+        && request.resource.data.periodId is string
+        && request.resource.data.day in ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
+        && request.resource.data.startTime is string
+        && request.resource.data.endTime is string
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() > 0
+        && request.resource.data.active == true
+        && request.resource.data.createdBy == request.auth.uid
+        && exists(/databases/$(database)/documents/campuses/$(request.resource.data.campusId))
+        && get(/databases/$(database)/documents/campuses/$(request.resource.data.campusId)).data.active == true
+        && exists(/databases/$(database)/documents/classrooms/$(request.resource.data.classroomId))
+        && get(/databases/$(database)/documents/classrooms/$(request.resource.data.classroomId)).data.active == true
+        && get(/databases/$(database)/documents/classrooms/$(request.resource.data.classroomId)).data.campusId == request.resource.data.campusId;
+      allow update: if canManageCampusSchedule(resource.data.campusId)
+        && resource.data.active == true
+        && request.resource.data.active == false
+        && request.resource.data.campusId == resource.data.campusId
+        && request.resource.data.classroomId == resource.data.classroomId
+        && request.resource.data.periodId == resource.data.periodId
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.startTime == resource.data.startTime
+        && request.resource.data.endTime == resource.data.endTime
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'releasedAt', 'releasedBy', 'releasedByName', 'releaseReason', 'updatedAt'])
+        && request.resource.data.releasedBy == request.auth.uid
+        && request.resource.data.releaseReason is string
+        && request.resource.data.releaseReason.size() > 0;
       allow delete: if false;
     }
 
@@ -559,6 +630,8 @@ service cloud.firestore {
         && request.resource.data.updatedAt is string
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.campusId == userProfile().campusId
+        && exists(/databases/$(database)/documents/campuses/$(request.resource.data.campusId))
+        && get(/databases/$(database)/documents/campuses/$(request.resource.data.campusId)).data.active == true
         && request.resource.data.supervisorUid is string
         && request.resource.data.declarationId is string
         && getAfter(/databases/$(database)/documents/declarations/$(request.resource.data.declarationId)).data.ownerUid == request.auth.uid
@@ -631,8 +704,8 @@ service cloud.firestore {
           && request.resource.data.campusId == resource.data.campusId
           && request.resource.data.supervisorUid == resource.data.supervisorUid
           && request.resource.data.weeklyHours is list
-          && request.resource.data.weeklyHours.size() == resource.data.weeklyHours.size() - 1
-          && resource.data.weeklyHours.hasAll(request.resource.data.weeklyHours)
+          && request.resource.data.weeklyHours.size() >= resource.data.weeklyHours.size() - 1
+          && request.resource.data.weeklyHours.size() <= resource.data.weeklyHours.size() + 1
           && request.resource.data.removedSlots is list
           && request.resource.data.removedSlots.size() == (resource.data.keys().hasAny(['removedSlots']) ? resource.data.removedSlots.size() + 1 : 1)
           && (!resource.data.keys().hasAny(['removedSlots'])
@@ -678,6 +751,8 @@ service cloud.firestore {
         && request.resource.data.unit == userProfile().unit
         && request.resource.data.campusId is string
         && request.resource.data.campusId == userProfile().campusId
+        && exists(/databases/$(database)/documents/campuses/$(request.resource.data.campusId))
+        && get(/databases/$(database)/documents/campuses/$(request.resource.data.campusId)).data.active == true
         && request.resource.data.id == declarationId
         && request.resource.data.state == 'BORRADOR'
         && request.resource.data.version == 1;
@@ -689,7 +764,7 @@ service cloud.firestore {
           || (hasRole('supervisor')
             && resource.data.supervisorUid == request.auth.uid
             && resource.data.unit == userProfile().unit
-            && resource.data.state in ['PENDIENTE_FIRMA_SUPERIOR', 'FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH', 'DEVUELTA'])
+            && resource.data.state in ['PENDIENTE_FIRMA_SUPERIOR', 'FIRMADA_POR_SUPERIOR', 'ENVIADA_A_RRHH', 'DEVUELTA', 'CICLO_CERRADO'])
           || hasRole('hr')
         ))
       );

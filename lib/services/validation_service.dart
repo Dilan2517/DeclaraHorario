@@ -152,7 +152,7 @@ class ValidationService {
     final hoursPerDay = <String, double>{};
     // Seis días laborables con un máximo de diez horas implican un máximo semanal de 60 horas.
     if (totalWeeklyMinutes > 60 * 60) {
-      errors.add('El total semanal supera el máximo posible de 60 horas (10 horas por día de lunes a sábado).');
+      errors.add('El total semanal supera el máximo semanal posible de 60 horas (10 horas por día de lunes a sábado).');
     }
 
     for (final day in days) {

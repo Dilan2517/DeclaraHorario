@@ -3,8 +3,8 @@
   "short_name": "DeclaraHorario",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#F4F7F9",
-  "theme_color": "#08766F",
+  "background_color": "#F1F5F8",
+  "theme_color": "#005DA4",
   "description": "Declaraciones juradas de horario y jornada de trabajo",
   "orientation": "any"
 }

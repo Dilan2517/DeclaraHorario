@@ -85,11 +85,21 @@ class _ClassroomsPageState extends State<ClassroomsPage> {
   /// Organiza los controles y los datos que requiere esta sección.
   /// Mantiene la presentación alineada con los valores y permisos actuales.
   Future<void> _refresh() async {
-    setState(_reload);
+    final wasBusy = _busy;
+    if (!wasBusy && mounted) setState(() => _busy = true);
     try {
-      await _classroomsFuture;
-    } catch (_) {
-      // FutureBuilder mostrará el error en la pantalla.
+      // Consulta primero; conserva las tarjetas visibles mientras llegan los datos nuevos.
+      final classrooms = await widget.repository.listClassrooms(
+        campusId: _isAdmin ? null : widget.currentUser.campusId,
+        activeOnly: false,
+      );
+      if (mounted) {
+        setState(() => _classroomsFuture = Future.value(classrooms));
+      }
+    } catch (error) {
+      _message('No se pudo actualizar la lista de aulas: ${_cleanError(error)}', error: true);
+    } finally {
+      if (mounted && !wasBusy) setState(() => _busy = false);
     }
   }
 
@@ -127,7 +137,7 @@ class _ClassroomsPageState extends State<ClassroomsPage> {
           child: FutureBuilder<List<Map<String, dynamic>>>(
             future: _classroomsFuture,
             builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
+              if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
                 return const Center(
                   child: Padding(
                     padding: EdgeInsets.all(20),
@@ -164,11 +174,7 @@ class _ClassroomsPageState extends State<ClassroomsPage> {
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
-          gradient: const LinearGradient(
-            colors: [AppPalette.ink, AppPalette.primary],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          color: AppPalette.primaryDark,
         ),
         child: const Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -215,8 +221,15 @@ class _ClassroomsPageState extends State<ClassroomsPage> {
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppPalette.border),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x090E3854),
+              blurRadius: 18,
+              offset: Offset(0, 5),
+            ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -239,6 +252,10 @@ class _ClassroomsPageState extends State<ClassroomsPage> {
               ],
             ),
             const SizedBox(height: 12),
+            if (_busy) ...[
+              const LinearProgressIndicator(minHeight: 2),
+              const SizedBox(height: 8),
+            ],
             child,
           ],
         ),
@@ -253,8 +270,15 @@ class _ClassroomsPageState extends State<ClassroomsPage> {
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
         color: AppPalette.surfaceAlt,
-        borderRadius: BorderRadius.circular(13),
+        borderRadius: BorderRadius.circular(15),
         border: Border.all(color: AppPalette.border),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x070E3854),
+            blurRadius: 12,
+            offset: Offset(0, 3),
+          ),
+        ],
       ),
       child: Material(
         color: Colors.transparent,
@@ -331,15 +355,22 @@ class _ClassroomsPageState extends State<ClassroomsPage> {
                     ],
                   ),
                 ),
-                if (_isAdmin)
+                if (_isAdmin) ...[
+                  IconButton(
+                    tooltip: active ? 'Desactivar aula' : 'Activar aula',
+                    onPressed: _busy ? null : () => _toggleClassroom(room, !active),
+                    icon: Icon(
+                      active ? Icons.toggle_on_rounded : Icons.toggle_off_rounded,
+                      size: 27,
+                      color: active ? AppPalette.success : AppPalette.danger,
+                    ),
+                  ),
                   IconButton(
                     tooltip: 'Modificar aula',
                     onPressed: _busy ? null : () => _editClassroom(room),
-                    icon: const Icon(
-                      Icons.edit_outlined,
-                      color: AppPalette.primary,
-                    ),
-                  )
+                    icon: const Icon(Icons.edit_outlined, color: AppPalette.primary),
+                  ),
+                ]
                 else
                   const Padding(
                     padding: EdgeInsets.only(top: 8, left: 5),
@@ -372,17 +403,72 @@ class _ClassroomsPageState extends State<ClassroomsPage> {
         },
       ),
     );
-    if (mounted) await _refresh();
+    // Cerrar la agenda no modifica el catálogo de aulas; no se recarga la lista.
+  }
+
+  /// Activa o desactiva un aula completa.
+  /// Conserva las reservas existentes y solicita confirmación al administrador.
+  /// Impide que se generen nuevas reservas cuando el aula queda inactiva.
+  Future<void> _toggleClassroom(Map<String, dynamic> room, bool active) async {
+    final name = (room['name'] ?? 'el aula').toString();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(active ? 'Activar aula' : 'Desactivar aula'),
+        content: Text(active
+            ? '¿Desea activar "$name" para nuevas solicitudes?'
+            : '¿Desea desactivar "$name"? Las reservas e historial se conservan, pero no se aceptarán nuevos horarios.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancelar')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: active ? AppPalette.primary : AppPalette.danger),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(active ? 'Activar aula' : 'Desactivar aula'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _busy = true);
+    try {
+      await widget.repository.saveClassroom(
+        id: (room['id'] ?? '').toString(),
+        name: (room['name'] ?? '').toString(),
+        campusId: (room['campusId'] ?? '').toString(),
+        building: (room['building'] ?? '').toString(),
+        capacity: (room['capacity'] as num?)?.toInt() ?? 1,
+        weeklyHours: const <Map<String, String>>[],
+        active: active,
+      );
+      _message(active ? 'Aula activada.' : 'Aula desactivada.');
+      await _refresh();
+    } catch (error) {
+      _message(_cleanError(error), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   /// Gestiona la operación edit Classroom.
   /// Organiza los controles y los datos que requiere esta sección.
   /// Mantiene la presentación alineada con los valores y permisos actuales.
   Future<void> _editClassroom([Map<String, dynamic>? room]) async {
+    final List<Map<String, dynamic>> campuses;
+    try {
+      await widget.repository.ensureDefaultCampuses();
+      campuses = await widget.repository.listCampuses();
+    } catch (error) {
+      _message(_cleanError(error), error: true);
+      return;
+    }
+    if (campuses.isEmpty) {
+      _message('No hay sedes activas en el catálogo.', error: true);
+      return;
+    }
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _ClassroomEditor(initialRoom: room),
+      builder: (_) => _ClassroomEditor(initialRoom: room, campuses: campuses),
     );
     if (result == null || !mounted) return;
     setState(() => _busy = true);
@@ -465,6 +551,9 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
   String? _error;
   List<Map<String, dynamic>> _availability = [];
   List<Map<String, dynamic>> _requests = [];
+  List<Map<String, dynamic>> _manualBlocks = [];
+  bool _updating = false;
+  bool _hasLoadedData = false;
   List<Map<String, dynamic>> _periods = [];
   String _selectedPeriodId = '';
   String _selectedPeriodName = '';
@@ -473,7 +562,9 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
   /// Obtiene el valor calculado de _canRemove.
   /// Consulta el estado o los datos que corresponden al objeto actual.
   /// Expone la información sin modificar los campos originales.
-  bool get _canRemove => widget.currentUser.role != UserRole.declarant;
+  bool get _canRemove => widget.currentUser.role == UserRole.admin ||
+      widget.currentUser.role == UserRole.supervisor ||
+      widget.currentUser.role == UserRole.hr;
   /// Obtiene el valor calculado de _campusId.
   /// Consulta el estado o los datos que corresponden al objeto actual.
   /// Expone la información sin modificar los campos originales.
@@ -495,11 +586,12 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
   /// Gestiona la operación load.
   /// Organiza los controles y los datos que requiere esta sección.
   /// Mantiene la presentación alineada con los valores y permisos actuales.
-  Future<void> _load() async {
+  Future<void> _load({bool preserveContent = false}) async {
     if (mounted) {
       setState(() {
-        _loading = true;
-        _error = null;
+        _loading = !preserveContent || !_hasLoadedData;
+        _updating = preserveContent && _hasLoadedData;
+        if (_loading) _error = null;
       });
     }
     try {
@@ -515,6 +607,11 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
       final availability = await widget.repository.listClassroomAvailability(
         campusId: _campusId,
         classroomId: _classroomId,
+      );
+      final manualBlocks = await widget.repository.listClassroomScheduleBlocks(
+        campusId: _campusId,
+        classroomId: _classroomId,
+        includeInactive: true,
       );
       if (!mounted) return;
       final defaultId = (defaultPeriod['id'] ?? defaultPeriod['periodId'] ?? '').toString();
@@ -535,14 +632,25 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
         _legacyPeriodId = defaultId;
         _requests = requests;
         _availability = availability;
+        _manualBlocks = manualBlocks;
         _loading = false;
+        _updating = false;
+        _hasLoadedData = true;
+        _error = null;
       });
     } catch (error) {
       if (!mounted) return;
-      setState(() {
-        _error = error.toString().replaceFirst('Exception: ', '');
-        _loading = false;
-      });
+      final message = error.toString().replaceFirst('Exception: ', '');
+      if (preserveContent && _hasLoadedData) {
+        setState(() => _updating = false);
+        AppMessage.show(context, 'No se pudo actualizar la agenda: $message', isError: true);
+      } else {
+        setState(() {
+          _error = message;
+          _loading = false;
+          _updating = false;
+        });
+      }
     }
   }
 
@@ -553,21 +661,77 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
   Widget build(BuildContext context) {
     final maxHeight = MediaQuery.sizeOf(context).height * 0.82;
     return AlertDialog(
-      titlePadding: const EdgeInsets.fromLTRB(24, 20, 16, 8),
-      contentPadding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
-      title: Row(
-        children: [
-          const Icon(Icons.calendar_month_outlined, color: AppPalette.primary),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text('Horario semanal · ${widget.classroom['name'] ?? 'Aula'}'),
+      titlePadding: const EdgeInsets.fromLTRB(18, 18, 18, 10),
+      contentPadding: const EdgeInsets.fromLTRB(22, 8, 22, 12),
+      title: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [AppPalette.primaryDark, AppPalette.primary],
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
           ),
-          IconButton(
-            tooltip: 'Actualizar agenda',
-            onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
+          borderRadius: BorderRadius.circular(15),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x2207355A),
+              blurRadius: 14,
+              offset: Offset(0, 5),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: const Color(0x22FFFFFF),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0x44FFFFFF)),
+              ),
+              child: const Icon(
+                Icons.calendar_month_outlined,
+                color: Colors.white,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'AGENDA SEMANAL',
+                    style: TextStyle(
+                      color: Color(0xFFBBD7EA),
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    (widget.classroom['name'] ?? 'Aula').toString(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Actualizar agenda',
+              onPressed: _loading || _updating ? null : () => _load(preserveContent: true),
+              color: Colors.white,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+          ],
+        ),
       ),
       content: SizedBox(
         width: 1020,
@@ -586,6 +750,10 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          if (_updating) ...[
+                            const LinearProgressIndicator(minHeight: 2),
+                            const SizedBox(height: 8),
+                          ],
                           Text(
                             '${widget.classroom['campusName'] ?? ''} · ${widget.classroom['building'] ?? 'Ubicación no indicada'} · Capacidad: ${widget.classroom['capacity'] ?? 0}',
                             style: const TextStyle(
@@ -637,9 +805,16 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
                               _LegendItem(color: AppPalette.scheduleFree, label: 'Libre'),
                               _LegendItem(color: AppPalette.schedulePending, label: 'Pendiente'),
                               _LegendItem(color: AppPalette.scheduleReserved, label: 'Reservado'),
+                              _LegendItem(color: AppPalette.scheduleBlocked, label: 'Bloqueado'),
                               _LegendItem(color: AppPalette.scheduleBreak, label: 'Descanso'),
                             ],
                           ),
+                          if (_canRemove) ...[
+                            const SizedBox(height: 8),
+                            const _ScheduleNotice(
+                              message: 'Administración, superiores y RR. HH. pueden seleccionar una celda libre para bloquear esa hora. Las celdas bloqueadas se pueden liberar desde la misma agenda.',
+                            ),
+                          ],
                           const SizedBox(height: 12),
                           SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
@@ -650,6 +825,10 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
                           ),
                           const SizedBox(height: 18),
                           _buildRemovalHistory(),
+                          if (_canRemove) ...[
+                            const SizedBox(height: 10),
+                            _buildManualBlockHistory(),
+                          ],
                         ],
                       ),
                     ),
@@ -714,19 +893,32 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
         ],
       ));
     }
-    return Table(
-      border: TableBorder.all(color: AppPalette.border, width: 1),
-      columnWidths: const {
-        0: FixedColumnWidth(125),
-        1: FlexColumnWidth(),
-        2: FlexColumnWidth(),
-        3: FlexColumnWidth(),
-        4: FlexColumnWidth(),
-        5: FlexColumnWidth(),
-        6: FlexColumnWidth(),
-      },
-      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-      children: rows,
+    return Container(
+      decoration: BoxDecoration(
+        color: AppPalette.surface,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: AppPalette.border, width: 1.1),
+        boxShadow: const [
+          BoxShadow(color: Color(0x100D3150), blurRadius: 12, offset: Offset(0, 4)),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Table(
+          border: TableBorder.all(color: AppPalette.border, width: 0.8),
+          columnWidths: const {
+            0: FixedColumnWidth(125),
+            1: FlexColumnWidth(),
+            2: FlexColumnWidth(),
+            3: FlexColumnWidth(),
+            4: FlexColumnWidth(),
+            5: FlexColumnWidth(),
+            6: FlexColumnWidth(),
+          },
+          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+          children: rows,
+        ),
+      ),
     );
   }
 
@@ -734,10 +926,10 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
   /// Organiza los controles y los datos que requiere esta sección.
   /// Mantiene la presentación alineada con los valores y permisos actuales.
   Widget _headerCell(String value) => Container(
-        height: 40,
+        height: 46,
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 4),
-        color: AppPalette.secondary,
+        color: AppPalette.primaryDark,
         child: Text(
           value,
           textAlign: TextAlign.center,
@@ -753,12 +945,12 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
   /// Prepara o transforma los valores que necesita la presentación.
   /// Devuelve el texto, color o dato visual utilizado por la interfaz.
   Widget _timeCell(int hour) => Container(
-        height: 42,
+        height: 46,
         alignment: Alignment.center,
-        color: AppPalette.background,
+        color: const Color(0xFFE1EBF3),
         child: Text(
           '${_two(hour)}:00–${_two(hour + 1)}:00',
-          style: const TextStyle(fontSize: 11, color: AppPalette.ink),
+          style: const TextStyle(fontSize: 10.5, color: AppPalette.ink, fontWeight: FontWeight.w700),
         ),
       );
 
@@ -768,24 +960,66 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
   Widget _scheduleCell(String day, int hour) {
     if (hour == 12) {
       return Container(
-        height: 42,
+        height: 46,
         alignment: Alignment.center,
         color: AppPalette.scheduleBreak,
         child: const Text(
           'Descanso',
-          style: TextStyle(fontSize: 10, color: AppPalette.scheduleBreakText),
+          style: TextStyle(fontSize: 10, color: AppPalette.scheduleBreakText, fontWeight: FontWeight.w700),
+        ),
+      );
+    }
+    final manualBlock = _manualBlockForCell(day, hour);
+    if (manualBlock != null) {
+      return Material(
+        color: AppPalette.scheduleBlocked,
+        child: InkWell(
+          onTap: _canRemove
+              ? () => _releaseManualBlock(manualBlock)
+              : null,
+          child: Container(
+            height: 46,
+            alignment: Alignment.center,
+            margin: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: AppPalette.scheduleBlocked,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: AppPalette.scheduleBlockedText.withValues(alpha: 0.35)),
+            ),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              const Text('Bloqueada', style: TextStyle(fontSize: 10.5, color: AppPalette.scheduleBlockedText, fontWeight: FontWeight.w800)),
+              if (_canRemove)
+                const Text('Liberar', style: TextStyle(fontSize: 8.5, color: AppPalette.scheduleBlockedText)),
+            ]),
+          ),
         ),
       );
     }
     final occupied = _reservationsForCell(day, hour);
     if (occupied.isEmpty) {
-      return Container(
-        height: 42,
+      final cell = Container(
+        height: 46,
         alignment: Alignment.center,
         color: AppPalette.scheduleFree,
-        child: const Text(
-          'Libre',
-          style: TextStyle(fontSize: 10.5, color: AppPalette.scheduleFreeText),
+        child: Container(
+          margin: const EdgeInsets.all(4),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0xFFEAF6EF),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            _canRemove ? 'Libre  +' : 'Libre',
+            style: const TextStyle(fontSize: 10.5, color: AppPalette.scheduleFreeText, fontWeight: FontWeight.w700),
+          ),
+        ),
+      );
+      if (!_canRemove) return cell;
+      return Material(
+        color: AppPalette.scheduleFree,
+        child: InkWell(
+          onTap: () => _createManualBlock(day, hour),
+          child: cell,
         ),
       );
     }
@@ -807,9 +1041,14 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
       child: InkWell(
         onTap: () => _showReservationDetails(occupied, day, hour),
         child: Container(
-          height: 42,
+          height: 46,
           alignment: Alignment.center,
+          margin: const EdgeInsets.all(3),
           padding: const EdgeInsets.symmetric(horizontal: 3),
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(6),
+          ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -820,7 +1059,7 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w800,
                   color: pending ? AppPalette.schedulePendingText : AppPalette.scheduleReservedText,
                 ),
               ),
@@ -837,6 +1076,116 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
         ),
       ),
     );
+  }
+
+  /// Busca un bloqueo administrativo para la franja seleccionada.
+  /// Considera únicamente bloqueos activos del período visible.
+  /// Devuelve el registro que ocupa la celda o null si está disponible.
+  Map<String, dynamic>? _manualBlockForCell(String day, int hour) {
+    final start = hour * 60;
+    final end = (hour + 1) * 60;
+    for (final block in _manualBlocks) {
+      if (block['active'] != true || block['day'] != day) continue;
+      if ((block['periodId'] ?? '').toString() != _selectedPeriodId) continue;
+      final blockStart = _minutes(block['startTime'] ?? '');
+      final blockEnd = _minutes(block['endTime'] ?? '');
+      if (blockStart >= 0 && blockEnd > blockStart && start < blockEnd && end > blockStart) return block;
+    }
+    return null;
+  }
+
+  /// Registra el bloqueo de una hora libre de la agenda.
+  /// Solicita el motivo y utiliza el ciclo seleccionado actualmente.
+  /// Actualiza la tabla al guardar correctamente.
+  Future<void> _createManualBlock(String day, int hour) async {
+    final reasonController = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Bloquear hora del aula'),
+        content: SizedBox(
+          width: 420,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${widget.classroom['name']} · $day · ${_two(hour)}:00–${_two(hour + 1)}:00'),
+            const SizedBox(height: 12),
+            TextField(controller: reasonController, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Motivo del bloqueo', hintText: 'Ej. Mantenimiento del aula')),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+          FilledButton.icon(onPressed: () => Navigator.pop(dialogContext, reasonController.text.trim()), icon: const Icon(Icons.lock_outline), label: const Text('Bloquear hora')),
+        ],
+      ),
+    );
+    reasonController.dispose();
+    if (reason == null || reason.trim().isEmpty) return;
+    if (mounted) setState(() => _updating = true);
+    try {
+      await widget.repository.createClassroomScheduleBlock(
+        campusId: _campusId,
+        classroomId: _classroomId,
+        classroomName: (widget.classroom['name'] ?? '').toString(),
+        periodId: _selectedPeriodId,
+        periodName: _selectedPeriodName,
+        day: day,
+        startTime: '${_two(hour)}:00',
+        endTime: '${_two(hour + 1)}:00',
+        reason: reason,
+        actor: widget.currentUser,
+      );
+      AppMessage.show(context, 'Hora bloqueada y registrada en el historial.');
+      await _load(preserveContent: true);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _updating = false);
+        AppMessage.show(context, error.toString().replaceFirst('Exception: ', ''), isError: true);
+      }
+    }
+  }
+
+  /// Libera una franja bloqueada por administración.
+  /// Solicita el motivo y conserva los datos del bloqueo anterior.
+  /// Actualiza la agenda cuando la liberación termina correctamente.
+  Future<void> _releaseManualBlock(Map<String, dynamic> block) async {
+    final reasonController = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Liberar hora bloqueada'),
+        content: SizedBox(
+          width: 420,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${block['day']} · ${block['startTime']}–${block['endTime']}'),
+            Text('Motivo original: ${block['reason'] ?? 'No indicado'}', style: const TextStyle(fontSize: 12)),
+            const SizedBox(height: 12),
+            TextField(controller: reasonController, minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'Motivo de liberación')),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+          FilledButton.icon(onPressed: () => Navigator.pop(dialogContext, reasonController.text.trim()), icon: const Icon(Icons.lock_open_outlined), label: const Text('Liberar hora')),
+        ],
+      ),
+    );
+    reasonController.dispose();
+    if (reason == null || reason.trim().isEmpty) return;
+    if (mounted) setState(() => _updating = true);
+    try {
+      await widget.repository.releaseClassroomScheduleBlock(
+        blockId: (block['id'] ?? '').toString(),
+        reason: reason,
+        actor: widget.currentUser,
+      );
+      AppMessage.show(context, 'Bloqueo administrativo liberado. El cambio quedó registrado.');
+      await _load(preserveContent: true);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _updating = false);
+        AppMessage.show(context, error.toString().replaceFirst('Exception: ', ''), isError: true);
+      }
+    }
   }
 
   /// Busca las reservas que ocupan una celda de la agenda.
@@ -891,9 +1240,9 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
         onRemove: _removeBlock,
       ),
     );
-    await _load();
     if (removed == true && mounted) {
-      AppMessage.show(context, 'El bloque se retiró de la agenda y quedó registrado en el historial.');
+      await _load(preserveContent: true);
+      if (mounted) AppMessage.show(context, 'La hora seleccionada quedó liberada y registrada en el historial.');
     }
   }
 
@@ -996,6 +1345,50 @@ class _ClassroomScheduleDialogState extends State<_ClassroomScheduleDialog> {
     );
   }
 
+  /// Muestra el historial de bloqueos administrativos liberados.
+  /// Presenta el período, el motivo original y quién liberó la hora.
+  /// Conserva visible la trazabilidad sin ocupar nuevamente la agenda.
+  Widget _buildManualBlockHistory() {
+    final entries = _manualBlocks.where((block) {
+      if (block['active'] == true) return false;
+      if (_selectedPeriodId.isEmpty) return true;
+      final periodId = (block['periodId'] ?? '').toString();
+      if (periodId.isNotEmpty) return periodId == _selectedPeriodId;
+      return (block['period'] ?? '').toString() == _selectedPeriodName;
+    }).toList()
+      ..sort((a, b) => (b['releasedAt'] ?? '').toString().compareTo((a['releasedAt'] ?? '').toString()));
+
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      leading: const Icon(Icons.lock_clock_outlined, color: AppPalette.primary),
+      title: Text('Historial de bloqueos administrativos (${entries.length})'),
+      subtitle: const Text('Las horas liberadas permanecen registradas para auditoría.'),
+      children: entries.isEmpty
+          ? const [
+              Padding(
+                padding: EdgeInsets.fromLTRB(8, 0, 8, 12),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('No hay bloqueos administrativos liberados en este período.'),
+                ),
+              ),
+            ]
+          : entries.map((block) => ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                leading: const Icon(Icons.lock_open_outlined, color: AppPalette.success),
+                title: Text(
+                  '${block['day'] ?? ''} ${block['startTime'] ?? ''}–${block['endTime'] ?? ''}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  'Motivo original: ${(block['reason'] ?? 'No indicado').toString()}\nLiberado por: ${(block['releasedByName'] ?? 'Usuario autorizado').toString()} · ${(block['releasedAt'] ?? '').toString()}\nMotivo de liberación: ${(block['releaseReason'] ?? 'No indicado').toString()}',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                isThreeLine: true,
+              )).toList(),
+    );
+  }
+
   /// Gestiona la operación request For Availability.
   /// Organiza los controles y los datos que requiere esta sección.
   /// Mantiene la presentación alineada con los valores y permisos actuales.
@@ -1065,7 +1458,33 @@ class _ReservationDetailsDialog extends StatelessWidget {
   /// Obtiene el valor calculado de _canRemove.
   /// Consulta el estado o los datos que corresponden al objeto actual.
   /// Expone la información sin modificar los campos originales.
-  bool get _canRemove => currentUser.role != UserRole.declarant;
+  bool get _canRemove => currentUser.role == UserRole.admin ||
+      currentUser.role == UserRole.supervisor ||
+      currentUser.role == UserRole.hr;
+
+  /// Comprueba si la hora seleccionada está completamente dentro del bloque.
+  /// Evita liberar minutos que no pertenecen a la reserva original.
+  /// Devuelve si el rol puede ejecutar la operación sobre esa franja.
+  bool _containsClickedHour(Map<String, String> slot) {
+    if (slot['day'] != clickedDay) return false;
+    final start = _timeToMinutes(slot['startTime'] ?? '');
+    final end = _timeToMinutes(slot['endTime'] ?? '');
+    final selectedStart = clickedHour * 60;
+    final selectedEnd = (clickedHour + 1) * 60;
+    return start >= 0 && end > start && selectedStart >= start && selectedEnd <= end;
+  }
+
+  /// Convierte la hora al número de minutos desde medianoche.
+  /// Facilita comparar la celda seleccionada con la reserva.
+  /// Devuelve -1 cuando el valor no tiene un formato válido.
+  int _timeToMinutes(String value) {
+    final match = RegExp(r'^([0-9]{1,2}):([0-9]{2})$').firstMatch(value.trim());
+    if (match == null) return -1;
+    final hour = int.parse(match.group(1)!);
+    final minute = int.parse(match.group(2)!);
+    if (hour > 23 || minute > 59) return -1;
+    return hour * 60 + minute;
+  }
 
   /// Gestiona la operación slots.
   /// Organiza los controles y los datos que requiere esta sección.
@@ -1131,7 +1550,13 @@ class _ReservationDetailsDialog extends StatelessWidget {
                       const SizedBox(height: 10),
                       ...slots.map((slot) {
                         final canRemoveThis = _canRemove && request != null &&
-                            ['PENDIENTE', 'APROBADA'].contains(status) && request['status'] == status;
+                            ['PENDIENTE', 'APROBADA'].contains(status) &&
+                            request['status'] == status && _containsClickedHour(slot);
+                        final selectedHour = <String, String>{
+                          'day': clickedDay,
+                          'startTime': '${clickedHour.toString().padLeft(2, '0')}:00',
+                          'endTime': '${(clickedHour + 1).toString().padLeft(2, '0')}:00',
+                        };
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 6),
                           child: Row(
@@ -1147,11 +1572,11 @@ class _ReservationDetailsDialog extends StatelessWidget {
                               if (canRemoveThis)
                                 TextButton.icon(
                                   onPressed: () async {
-                                    final removed = await onRemove(context, request!, slot);
+                                    final removed = await onRemove(context, request!, selectedHour);
                                     if (removed && context.mounted) Navigator.pop(context, true);
                                   },
                                   icon: const Icon(Icons.event_busy_outlined, size: 16),
-                                  label: const Text('Retirar'),
+                                  label: Text('Liberar ${selectedHour['startTime']}–${selectedHour['endTime']}'),
                                 ),
                             ],
                           ),
@@ -1242,8 +1667,9 @@ class _ClassroomEditor extends StatefulWidget {
   /// Crea una instancia de _ClassroomEditor.
   /// Inicializa los datos necesarios para su funcionamiento.
   /// Permite utilizar el objeto desde el componente que lo necesita.
-  const _ClassroomEditor({this.initialRoom});
+  const _ClassroomEditor({this.initialRoom, required this.campuses});
   final Map<String, dynamic>? initialRoom;
+  final List<Map<String, dynamic>> campuses;
 
   /// Crea el objeto que administra el estado del componente.
   /// Asocia la pantalla con la clase que controla sus cambios.
@@ -1273,7 +1699,7 @@ class _ClassroomEditorState extends State<_ClassroomEditor> {
     _nameController = TextEditingController(text: (room?['name'] ?? '').toString());
     _buildingController = TextEditingController(text: (room?['building'] ?? '').toString());
     _capacityController = TextEditingController(text: (room?['capacity'] ?? 30).toString());
-    _campusId = (room?['campusId'] ?? 'sur').toString();
+    _campusId = (room?['campusId'] ?? widget.campuses.first['id'] ?? '').toString();
     _active = room?['active'] != false;
   }
 
@@ -1311,10 +1737,10 @@ class _ClassroomEditorState extends State<_ClassroomEditor> {
                   DropdownButtonFormField<String>(
                     value: _campusId,
                     decoration: const InputDecoration(labelText: 'Sede', border: OutlineInputBorder()),
-                    items: const [
-                      DropdownMenuItem(value: 'sur', child: Text('Sede del Sur')),
-                      DropdownMenuItem(value: 'pacifico', child: Text('Sede del Pacífico')),
-                    ],
+                    items: widget.campuses.map((campus) => DropdownMenuItem<String>(
+                      value: (campus['id'] ?? '').toString(),
+                      child: Text((campus['name'] ?? '').toString()),
+                    )).toList(),
                     onChanged: (value) {
                       if (value != null) setState(() => _campusId = value);
                     },
@@ -1423,13 +1849,13 @@ class _RemovalReasonDialogState extends State<_RemovalReasonDialog> {
   /// Devuelve los widgets que Flutter presenta a la persona usuaria.
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Retirar bloque aprobado'),
+        title: const Text('Liberar horario del aula'),
         content: TextField(
           controller: _controller,
           maxLines: 3,
           decoration: InputDecoration(
-            labelText: 'Motivo de la retirada',
-            hintText: 'Explique por qué se libera este horario...',
+            labelText: 'Motivo de la liberación',
+            hintText: 'Ej. Se autorizó liberar esta hora para otros usos.',
             errorText: _error,
             border: const OutlineInputBorder(),
           ),
@@ -1444,7 +1870,7 @@ class _RemovalReasonDialogState extends State<_RemovalReasonDialog> {
               }
               Navigator.pop(context, _controller.text.trim());
             },
-            child: const Text('Retirar bloque'),
+            child: const Text('Liberar horario'),
           ),
         ],
       );

@@ -34,15 +34,13 @@ class UserManagementPanel extends StatefulWidget {
 /// Filtra superiores por sede y unidad y valida los datos del usuario.
 /// Envía los cambios al repositorio y muestra sus resultados.
 class _UserManagementPanelState extends State<UserManagementPanel> {
-  static const List<Map<String, String>> _campuses = [
-    {'id': 'sur', 'name': 'Sede del Sur'},
-    {'id': 'pacifico', 'name': 'Sede del Pacífico'},
-  ];
+  List<Map<String, dynamic>> _campuses = [];
 
   late Future<List<Map<String, dynamic>>> _profilesFuture;
   final TextEditingController _searchController = TextEditingController();
   String _searchTerm = '';
   bool _saving = false;
+  bool _showInactive = false;
 
   /// Inicializa el estado del componente al crearse.
   /// Prepara los controladores y las consultas que necesita la pantalla.
@@ -51,6 +49,20 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
   void initState() {
     super.initState();
     _profilesFuture = widget.repository.listUserProfiles();
+    _loadCampuses();
+  }
+
+  /// Carga las sedes activas disponibles para asignar perfiles.
+  /// Crea el catálogo inicial si el proyecto aún no contiene sedes.
+  /// Mantiene actualizados los selectores de creación y edición.
+  Future<void> _loadCampuses() async {
+    try {
+      await widget.repository.ensureDefaultCampuses();
+      final campuses = await widget.repository.listCampuses();
+      if (mounted) setState(() => _campuses = campuses);
+    } catch (_) {
+      // El formulario mostrará el catálogo vacío y no permitirá asignaciones inválidas.
+    }
   }
 
   /// Libera los recursos utilizados por el componente.
@@ -70,34 +82,35 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
         padding: const EdgeInsets.all(22),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppPalette.border),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x080E3854),
+              blurRadius: 16,
+              offset: Offset(0, 4),
+            ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Row(
-              children: [
-                Icon(Icons.manage_accounts_outlined,
-                    color: AppPalette.primary, size: 22),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Gestión de usuarios',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: AppPalette.ink,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Administre roles, sede asignada y acceso a DeclaraHorario.',
-              style: TextStyle(
-                  fontSize: 12, color: AppPalette.muted, height: 1.5),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(colors: [Color(0xFF003B66), Color(0xFF006EAD)]),
+                borderRadius: BorderRadius.circular(15),
+              ),
+              child: const Row(children: [
+                Icon(Icons.manage_accounts_outlined, color: Colors.white, size: 30),
+                SizedBox(width: 12),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Administración de usuarios', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
+                  SizedBox(height: 4),
+                  Text('Cree perfiles, modifique asignaciones o retire accesos.', style: TextStyle(color: Color(0xFFD8F3FC), fontSize: 11.5)),
+                ])),
+              ]),
             ),
             const SizedBox(height: 16),
             if (widget.isDemo)
@@ -147,6 +160,12 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                     icon: const Icon(Icons.refresh),
                   ),
                   const SizedBox(width: 4),
+                  FilterChip(
+                    selected: _showInactive,
+                    label: const Text('Ver inactivos'),
+                    onSelected: (value) => setState(() => _showInactive = value),
+                  ),
+                  const SizedBox(width: 4),
                   FilledButton.icon(
                     onPressed: _saving ? null : _createProfile,
                     icon: const Icon(Icons.person_add_alt_1, size: 18),
@@ -163,7 +182,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
               FutureBuilder<List<Map<String, dynamic>>>(
                 future: _profilesFuture,
                 builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
+                  if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
                     return const Padding(
                       padding: EdgeInsets.all(20),
                       child: Center(child: CircularProgressIndicator()),
@@ -189,7 +208,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                       ],
                     );
                   }
-                  final profiles = snapshot.data ?? [];
+                  final profiles = (snapshot.data ?? []).where((profile) => _showInactive || profile['active'] == true).toList();
                   final filtered = profiles.where(_matchesSearch).toList();
                   if (profiles.isEmpty) {
                     return const Text(
@@ -246,61 +265,88 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
             (profile['campusName'] ?? '').toString(),
           );
     final active = profile['active'] == true;
+    final uid = (profile['uid'] ?? '').toString();
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 9),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-      decoration: BoxDecoration(
-        color: AppPalette.surfaceAlt,
-        borderRadius: BorderRadius.circular(11),
-        border: Border.all(color: AppPalette.border),
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            backgroundColor:
-                active ? AppPalette.primarySoft : AppPalette.dangerSoft,
-            child: Icon(
-              active ? Icons.person_outline : Icons.person_off_outlined,
-              color: active ? AppPalette.primary : AppPalette.danger,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(name,
-                    style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        color: AppPalette.ink)),
-                const SizedBox(height: 3),
-                Text(email.isEmpty ? 'Sin correo en el perfil' : email,
-                    style: const TextStyle(
-                        fontSize: 11, color: AppPalette.muted)),
-                const SizedBox(height: 4),
-                Text('$campus · ${_roleLabel(role)}',
-                    style: const TextStyle(
-                        fontSize: 10.5, color: AppPalette.primary)),
-                const SizedBox(height: 4),
-                Text(active ? 'Acceso activo' : 'Acceso desactivado',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: active ? AppPalette.success : AppPalette.danger,
-                    )),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(name, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppPalette.ink)),
+        const SizedBox(height: 3),
+        Text(email.isEmpty ? 'Sin correo en el perfil' : email, style: const TextStyle(fontSize: 11, color: AppPalette.muted)),
+        const SizedBox(height: 4),
+        Text('$campus · ${_roleLabel(role)}', style: const TextStyle(fontSize: 10.5, color: AppPalette.primary)),
+        const SizedBox(height: 4),
+        Text(active ? 'Acceso activo' : 'Acceso desactivado', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: active ? AppPalette.success : AppPalette.danger)),
+      ],
+    );
+
+    final actions = Wrap(
+      spacing: 7,
+      runSpacing: 6,
+      alignment: WrapAlignment.end,
+      children: [
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(foregroundColor: AppPalette.primary),
+          onPressed: _saving ? null : () => _editProfile(profile),
+          icon: const Icon(Icons.edit_rounded, size: 16),
+          label: const Text('Editar'),
+        ),
+        if (uid != widget.currentUid && active)
           OutlinedButton.icon(
-            onPressed: _saving ? null : () => _editProfile(profile),
-            icon: const Icon(Icons.edit_outlined, size: 16),
-            label: const Text('Editar'),
+            style: OutlinedButton.styleFrom(foregroundColor: AppPalette.danger, side: const BorderSide(color: AppPalette.danger)),
+            onPressed: _saving ? null : () => _deleteProfile(profile),
+            icon: const Icon(Icons.delete_outline_rounded, size: 16),
+            label: const Text('Eliminar'),
           ),
-        ],
-      ),
+        if (uid != widget.currentUid && !active)
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(foregroundColor: AppPalette.success),
+            onPressed: _saving ? null : () => _setProfileActive(uid, true),
+            icon: const Icon(Icons.restore_rounded, size: 16),
+            label: const Text('Restaurar'),
+          ),
+      ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 680;
+        return Container(
+          margin: const EdgeInsets.only(bottom: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            color: AppPalette.surfaceAlt,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: AppPalette.border),
+          ),
+          child: compact
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      CircleAvatar(
+                        backgroundColor: active ? AppPalette.primarySoft : AppPalette.dangerSoft,
+                        child: Icon(active ? Icons.person_outline : Icons.person_off_outlined, color: active ? AppPalette.primary : AppPalette.danger),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(child: info),
+                    ]),
+                    const SizedBox(height: 10),
+                    Align(alignment: Alignment.centerRight, child: actions),
+                  ],
+                )
+              : Row(children: [
+                  CircleAvatar(
+                    backgroundColor: active ? AppPalette.primarySoft : AppPalette.dangerSoft,
+                    child: Icon(active ? Icons.person_outline : Icons.person_off_outlined, color: active ? AppPalette.primary : AppPalette.danger),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: info),
+                  const SizedBox(width: 8),
+                  actions,
+                ]),
+        );
+      },
     );
   }
 
@@ -474,6 +520,9 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     List<Map<String, dynamic>> existingProfiles;
     List<String> availableUnits;
     try {
+      await widget.repository.ensureDefaultCampuses();
+      _campuses = await widget.repository.listCampuses();
+      if (_campuses.isEmpty) throw Exception('Registre al menos una sede antes de crear usuarios.');
       existingProfiles = await widget.repository.listUserProfiles();
       availableUnits = await widget.repository.listUnits();
     } catch (error) {
@@ -488,7 +537,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     final passwordController = TextEditingController();
     String selectedSupervisorUid = '';
     String selectedRole = 'declarant';
-    String selectedCampusId = _campuses.first['id']!;
+    String selectedCampusId = (_campuses.isEmpty ? '' : (_campuses.first['id'] ?? '').toString());
     String selectedUnit = _unitsForRole(availableUnits, selectedRole).isEmpty
         ? ''
         : _unitsForRole(availableUnits, selectedRole).first;
@@ -595,8 +644,8 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                         border: OutlineInputBorder(),
                       ),
                       items: _campuses.map((campus) => DropdownMenuItem<String>(
-                        value: campus['id'],
-                        child: Text(campus['name']!),
+                        value: (campus['id'] ?? '').toString(),
+                        child: Text((campus['name'] ?? '').toString()),
                       )).toList(),
                       onChanged: (value) => setDialogState(() {
                         selectedCampusId = value ?? selectedCampusId;
@@ -655,7 +704,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
             ),
             FilledButton.icon(
               onPressed: () {
-                final campus = _campuses.firstWhere((item) => item['id'] == selectedCampusId);
+                final campus = _campuses.firstWhere((item) => item['id'] == selectedCampusId, orElse: () => <String, dynamic>{'id': '', 'name': ''});
                 Navigator.of(dialogContext).pop({
                   'name': nameController.text.trim(),
                   'identification': identificationController.text.trim(),
@@ -666,7 +715,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                   'unit': selectedRole == 'admin' ? 'Administración general' : selectedUnit,
                   'supervisorUid': selectedRole == 'declarant' ? selectedSupervisorUid : '',
                   'campusId': selectedRole == 'admin' ? '' : selectedCampusId,
-                  'campusName': selectedRole == 'admin' ? '' : campus['name']!,
+                  'campusName': selectedRole == 'admin' ? '' : (campus['name'] ?? '').toString(),
                 });
               },
               icon: const Icon(Icons.person_add_alt_1, size: 17),
@@ -748,6 +797,9 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     List<Map<String, dynamic>> existingProfiles;
     List<String> availableUnits;
     try {
+      await widget.repository.ensureDefaultCampuses();
+      _campuses = await widget.repository.listCampuses();
+      if (_campuses.isEmpty) throw Exception('Registre al menos una sede antes de editar usuarios.');
       existingProfiles = await widget.repository.listUserProfiles();
       availableUnits = await widget.repository.listUnits();
     } catch (error) {
@@ -766,7 +818,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     }
     String selectedCampusId = (profile['campusId'] ?? 'sur').toString();
     if (!_campuses.any((campus) => campus['id'] == selectedCampusId)) {
-      selectedCampusId = 'sur';
+      selectedCampusId = (_campuses.isEmpty ? '' : (_campuses.first['id'] ?? '').toString());
     }
     bool selectedActive = profile['active'] == true;
     final nameController = TextEditingController(
@@ -888,8 +940,8 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                       ),
                       items: _campuses
                           .map((campus) => DropdownMenuItem<String>(
-                                value: campus['id'],
-                                child: Text(campus['name']!),
+                                value: (campus['id'] ?? '').toString(),
+                                child: Text((campus['name'] ?? '').toString()),
                               ))
                           .toList(),
                       onChanged: (value) => setDialogState(() {
@@ -964,7 +1016,8 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
             FilledButton(
               onPressed: () {
                 final campus = _campuses.firstWhere(
-                    (item) => item['id'] == selectedCampusId);
+                    (item) => item['id'] == selectedCampusId,
+                    orElse: () => <String, dynamic>{'id': '', 'name': ''});
                 Navigator.of(dialogContext).pop({
                   'name': nameController.text.trim(),
                   'identification': identificationController.text.trim(),
@@ -973,7 +1026,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
                   'unit': selectedRole == 'admin' ? 'Administración general' : selectedUnit,
                   'supervisorUid': selectedRole == 'declarant' ? selectedSupervisorUid : '',
                   'campusId': selectedRole == 'admin' ? '' : selectedCampusId,
-                  'campusName': selectedRole == 'admin' ? '' : campus['name']!,
+                  'campusName': selectedRole == 'admin' ? '' : (campus['name'] ?? '').toString(),
                   'active': selectedActive,
                 });
               },
@@ -1051,6 +1104,41 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
     return result;
   }
 
+  /// Solicita confirmación y retira el acceso de un perfil.
+  /// Conserva la cuenta histórica para mantener firmas y auditoría.
+  /// Impide eliminar la cuenta administradora que inició sesión.
+  Future<void> _deleteProfile(Map<String, dynamic> profile) async {
+    final uid = (profile['uid'] ?? '').toString();
+    if (uid.isEmpty || uid == widget.currentUid) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Eliminar acceso de usuario'),
+        content: Text('Se desactivará el acceso de ${(profile['name'] ?? 'este usuario').toString()}. Sus declaraciones, firmas e historial se conservarán.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancelar')),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: AppPalette.danger),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            icon: const Icon(Icons.delete_outline_rounded),
+            label: const Text('Eliminar acceso'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await _setProfileActive(uid, false);
+  }
+
+  /// Activa o desactiva una cuenta desde la lista administrativa.
+  /// Guarda el estado en Firestore sin borrar sus referencias históricas.
+  /// Actualiza la lista después de completar la operación.
+  Future<void> _setProfileActive(String uid, bool active) async {
+    await _saveProfile(
+      () => widget.repository.setUserProfileActive(uid, active),
+      active ? 'Acceso del usuario restaurado.' : 'Acceso del usuario eliminado.',
+    );
+  }
+
   /// Valida y guarda los cambios de un perfil.
   /// Comprueba la asignación de sede, unidad y superior cuando corresponde.
   /// Actualiza la información que controla los permisos del usuario.
@@ -1092,7 +1180,7 @@ class _UserManagementPanelState extends State<UserManagementPanel> {
   String _campusName(String id, String name) {
     if (name.trim().isNotEmpty) return name.trim();
     for (final campus in _campuses) {
-      if (campus['id'] == id) return campus['name']!;
+      if (campus['id'] == id) return (campus['name'] ?? '').toString();
     }
     return 'Sede sin asignar';
   }

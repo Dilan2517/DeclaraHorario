@@ -136,7 +136,18 @@ class _MyAccountPageState extends State<MyAccountPage> {
   /// Devuelve la sección que organiza los elementos de la pantalla.
   Widget _panel({required Widget child}) => Container(
         padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppPalette.border)),
+        decoration: BoxDecoration(
+          color: AppPalette.surface,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppPalette.border),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x080E3854),
+              blurRadius: 16,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
         child: child,
       );
 

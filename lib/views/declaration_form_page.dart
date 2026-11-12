@@ -14,11 +14,18 @@ class DeclarationFormPage extends StatefulWidget {
   /// Crea una instancia de DeclarationFormPage.
   /// Inicializa los datos necesarios para su funcionamiento.
   /// Permite utilizar el objeto desde el componente que lo necesita.
-  const DeclarationFormPage({super.key, this.initialDeclaration, this.initialUser, this.repository});
+  const DeclarationFormPage({
+    super.key,
+    this.initialDeclaration,
+    this.initialUser,
+    this.repository,
+    this.onSave,
+  });
 
   final Declaration? initialDeclaration;
   final AppUser? initialUser;
   final DeclarationRepository? repository;
+  final Future<void> Function(Declaration declaration)? onSave;
 
   /// Crea el objeto que administra el estado del componente.
   /// Asocia la pantalla con la clase que controla sus cambios.
@@ -44,6 +51,7 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
   String _selectedPeriodId = '';
   String _selectedPeriodName = '';
   Map<String, dynamic>? _selectedPeriod;
+  bool _saving = false;
 
   /// Inicializa el estado del componente al crearse.
   /// Prepara los controladores y las consultas que necesita la pantalla.
@@ -216,8 +224,24 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
     return Scaffold(
       backgroundColor: AppPalette.background,
       appBar: AppBar(
-        title: Text(isVersion ? 'Crear nueva versión' : isEditingDraft ? 'Editar borrador' : 'Nueva declaración'),
-        backgroundColor: Colors.white,
+        automaticallyImplyLeading: false,
+        leading: IconButton(
+          tooltip: 'Volver',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+        ),
+        title: Text(
+          isVersion
+              ? 'Crear nueva versión'
+              : isEditingDraft
+                  ? 'Editar borrador'
+                  : 'Nueva declaración',
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+        ),
+        backgroundColor: AppPalette.primaryDark,
+        foregroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
       ),
       body: Center(
         child: ConstrainedBox(
@@ -309,14 +333,26 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: _saving ? null : () => Navigator.of(context).pop(),
                       child: const Text('Cancelar'),
                     ),
                     const SizedBox(width: 10),
                     FilledButton.icon(
-                      onPressed: _saveDraft,
-                      icon: const Icon(Icons.save_outlined),
-                      label: Text(isVersion ? 'Guardar nueva versión' : isEditingDraft ? 'Guardar cambios' : 'Guardar borrador'),
+                      onPressed: _saving ? null : _saveDraft,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 17,
+                              height: 17,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.save_outlined),
+                      label: Text(_saving
+                          ? 'Validando y guardando...'
+                          : isVersion
+                              ? 'Guardar nueva versión'
+                              : isEditingDraft
+                                  ? 'Guardar cambios'
+                                  : 'Guardar borrador'),
                     ),
                   ],
                 ),
@@ -335,12 +371,9 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
   Widget _intro(bool isVersion, bool isEditingDraft) => Container(
         padding: const EdgeInsets.all(22),
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [AppPalette.ink, AppPalette.primaryDark],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          color: AppPalette.primaryDark,
           borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppPalette.primaryDark),
         ),
         child: Row(children: [
           const Icon(Icons.assignment_outlined, size: 38, color: Colors.white),
@@ -373,8 +406,15 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           color: AppPalette.surface,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppPalette.border),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x080E3854),
+              blurRadius: 16,
+              offset: Offset(0, 4),
+            ),
+          ],
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppPalette.ink)),
@@ -509,9 +549,16 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
   Widget _appointmentCard(int index, _AppointmentDraft draft) => Container(
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
+          color: AppPalette.surface,
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppPalette.border),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x080E3854),
+              blurRadius: 16,
+              offset: Offset(0, 4),
+            ),
+          ],
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
@@ -669,7 +716,7 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
   /// Comprueba los campos obligatorios y las reglas de horario.
   /// Devuelve la declaración al controlador cuando no hay errores bloqueantes.
   Future<void> _saveDraft() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_saving || !_formKey.currentState!.validate()) return;
     final appointments = <Appointment>[];
     for (final draft in _appointments) {
       final expectedHours = double.tryParse(draft.expectedHours.text.replaceAll(',', '.'));
@@ -682,7 +729,7 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
         return;
       }
 
-      final appointment = Appointment(
+      appointments.add(Appointment(
         workplace: draft.workplace.text.trim(),
         position: draft.position.text.trim(),
         expectedWeeklyHours: expectedHours,
@@ -696,9 +743,7 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
           endTime: _formatTime(block.end),
           institution: block.institution.trim(),
         )).toList(),
-      );
-
-      appointments.add(appointment);
+      ));
     }
 
     final validation = ValidationService().validate(appointments);
@@ -714,48 +759,60 @@ class _DeclarationFormPageState extends State<DeclarationFormPage> {
       return;
     }
 
-    final repository = widget.repository;
-    if (repository != null) {
-      try {
-        await repository.validateClassroomAvailability(
-          appointments: appointments,
-          campusId: widget.initialUser?.campusId ?? widget.initialDeclaration?.campusId ?? '',
-          ownerUid: widget.initialUser?.uid ?? widget.initialDeclaration?.ownerUid ?? '',
-          declarationId: widget.initialDeclaration?.id ?? '',
-          periodId: _selectedPeriodId,
-          periodName: _selectedPeriodName,
-        );
-      } catch (error) {
-        if (!mounted) return;
-        _showMessage(error.toString().replaceFirst('Exception: ', ''), isError: true);
-        return;
-      }
-    }
-
-    if (!mounted) return;
-    Navigator.of(context).pop(Declaration(
+    final declaration = Declaration(
       id: widget.initialDeclaration?.id ?? 'draft',
-      ownerUid: widget.initialDeclaration?.ownerUid ?? '',
+      ownerUid: widget.initialDeclaration?.ownerUid ?? widget.initialUser?.uid ?? '',
       ownerName: _nameController.text.trim(),
       identification: _idController.text.trim(),
       phone: _phoneController.text.trim(),
       email: _emailController.text.trim(),
       unit: _unitController.text.trim(),
-      period: _selectedPeriodName.isNotEmpty ? _selectedPeriodName : (widget.initialDeclaration?.period ?? ''),
-      periodId: _selectedPeriodId.isNotEmpty ? _selectedPeriodId : (widget.initialDeclaration?.periodId ?? ''),
+      period: _selectedPeriodName.isNotEmpty
+          ? _selectedPeriodName
+          : (widget.initialDeclaration?.period ?? ''),
+      periodId: _selectedPeriodId.isNotEmpty
+          ? _selectedPeriodId
+          : (widget.initialDeclaration?.periodId ?? ''),
       state: 'BORRADOR',
       version: widget.initialDeclaration?.version ?? 1,
       createdAt: widget.initialDeclaration?.createdAt ?? '',
       updatedAt: DateTime.now().toIso8601String(),
       currentResponsible: 'Profesor',
-      supervisorUid: widget.initialDeclaration?.supervisorUid ?? '',
+      supervisorUid: widget.initialDeclaration?.supervisorUid ?? widget.initialUser?.supervisorUid ?? '',
+      campusId: widget.initialDeclaration?.campusId ?? widget.initialUser?.campusId ?? '',
       appointments: appointments,
       observations: _observationsController.text.trim(),
       returnObservation: widget.initialDeclaration?.returnObservation ?? '',
       signatures: const [],
       events: const [],
       versionHistory: widget.initialDeclaration?.versionHistory ?? const [],
-    ));
+    );
+
+    setState(() => _saving = true);
+    try {
+      // El controlador realiza la validación final y persiste el borrador. La
+      // pantalla solo se cierra cuando esa operación completa sin excepciones.
+      if (widget.onSave != null) {
+        await widget.onSave!(declaration);
+      } else if (widget.repository != null) {
+        await widget.repository!.validateClassroomAvailability(
+          appointments: appointments,
+          campusId: declaration.campusId,
+          ownerUid: declaration.ownerUid,
+          declarationId: widget.initialDeclaration?.id ?? '',
+          periodId: declaration.periodId,
+          periodName: declaration.period,
+        );
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(declaration);
+    } catch (error) {
+      if (mounted) {
+        _showMessage(error.toString().replaceFirst('Exception: ', ''), isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   /// Muestra un mensaje temporal sobre el resultado de una acción.

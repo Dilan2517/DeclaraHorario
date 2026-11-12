@@ -12,6 +12,7 @@ mixin DeclarationActions on AppControllerBase {
     if (currentUser.role != UserRole.declarant) {
       throw Exception('Solo el profesor puede crear una declaración.');
     }
+    await repository.ensureCampusActive(currentUser.campusId);
     final selectedPeriod = await repository.findPeriod(
       id: draft.periodId,
       name: draft.period.isEmpty ? activePeriod : draft.period,
@@ -183,6 +184,18 @@ mixin DeclarationActions on AppControllerBase {
     }
     final result = validationService.validate(declaration.appointments);
     if (!result.isValid) return result;
+
+    // Comprueba también que las aulas continúen disponibles antes de cambiar
+    // el estado del borrador. La reserva se vuelve a comprobar al guardar.
+    await repository.validateClassroomAvailability(
+      appointments: declaration.appointments,
+      campusId: declaration.campusId,
+      ownerUid: declaration.ownerUid,
+      declarationId: declaration.id,
+      periodId: declaration.periodId,
+      periodName: declaration.period,
+    );
+
     final updated = declaration.copyWith(
       state: 'VALIDADA',
       updatedAt: DateTime.now().toIso8601String(),

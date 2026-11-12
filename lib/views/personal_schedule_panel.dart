@@ -37,6 +37,7 @@ class _PersonalSchedulePanelState extends State<PersonalSchedulePanel> {
   late final Future<List<Map<String, dynamic>>> _periodsFuture;
   String _selectedPeriodId = '';
   String _selectedPeriodName = '';
+  late Future<List<Map<String, dynamic>>> _requestsFuture;
   static const List<String> _days = [
     'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'
   ];
@@ -48,7 +49,20 @@ class _PersonalSchedulePanelState extends State<PersonalSchedulePanel> {
   void initState() {
     super.initState();
     _periodsFuture = widget.repository.listPeriods();
+    _requestsFuture = widget.repository.listClassroomRequests(widget.currentUser);
     _loadDefaultPeriod();
+  }
+
+  /// Actualiza las solicitudes cuando el controlador cambia las declaraciones.
+  /// Evita mostrar estados antiguos después de crear o modificar un trámite.
+  /// Conserva el período seleccionado y refresca únicamente los datos de reservas.
+  @override
+  void didUpdateWidget(covariant PersonalSchedulePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.declarations != widget.declarations ||
+        oldWidget.currentUser.uid != widget.currentUser.uid) {
+      _requestsFuture = widget.repository.listClassroomRequests(widget.currentUser);
+    }
   }
 
   /// Gestiona la operación load Default Period.
@@ -74,9 +88,16 @@ class _PersonalSchedulePanelState extends State<PersonalSchedulePanel> {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
+          color: AppPalette.surface,
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: AppPalette.border),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x080E3854),
+              blurRadius: 16,
+              offset: Offset(0, 4),
+            ),
+          ],
         ),
         child: FutureBuilder<List<Map<String, dynamic>>>(
           future: _periodsFuture,
@@ -132,9 +153,16 @@ class _PersonalSchedulePanelState extends State<PersonalSchedulePanel> {
                         children: [
                           Text('Mi horario semanal', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppPalette.ink)),
                           SizedBox(height: 3),
-                          Text('Seleccione un ciclo para consultar sus nombramientos y bloques horarios.', style: TextStyle(color: AppPalette.muted, fontSize: 11.5)),
+                          Text('Seleccione un ciclo para consultar sus nombramientos, bloques y horas liberadas.', style: TextStyle(color: AppPalette.muted, fontSize: 11.5)),
                         ],
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'Actualizar horario',
+                      onPressed: () => setState(() {
+                        _requestsFuture = widget.repository.listClassroomRequests(widget.currentUser);
+                      }),
+                      icon: const Icon(Icons.refresh_rounded, color: AppPalette.primary),
                     ),
                   ],
                 ),
@@ -175,27 +203,53 @@ class _PersonalSchedulePanelState extends State<PersonalSchedulePanel> {
                   style: const TextStyle(fontSize: 11.5, color: AppPalette.muted),
                 ),
                 const SizedBox(height: 16),
-                const Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  children: [
-                    _ScheduleLegend(color: AppPalette.scheduleFree, label: 'Sin bloque'),
-                    _ScheduleLegend(color: AppPalette.scheduleDeclared, label: 'Horario declarado'),
-                    _ScheduleLegend(color: AppPalette.scheduleBreak, label: 'Descanso'),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (declarations.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Text('No hay declaraciones de horario para este período. Cree una declaración desde el botón “Nueva declaración”.', style: TextStyle(color: AppPalette.muted, fontSize: 12)),
-                  ),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(
-                    width: 940,
-                    child: _buildTable(declarations),
-                  ),
+                FutureBuilder<List<Map<String, dynamic>>>(
+                  future: _requestsFuture,
+                  builder: (context, requestSnapshot) {
+                    final ownRequests = requestSnapshot.data ?? const <Map<String, dynamic>>[];
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          children: [
+                            _ScheduleLegend(color: AppPalette.scheduleFree, label: 'Libre'),
+                            _ScheduleLegend(color: AppPalette.schedulePending, label: 'Pendiente'),
+                            _ScheduleLegend(color: AppPalette.scheduleReserved, label: 'Reservado'),
+                            _ScheduleLegend(color: AppPalette.scheduleReleased, label: 'Liberado'),
+                            _ScheduleLegend(color: AppPalette.scheduleBreak, label: 'Descanso'),
+                          ],
+                        ),
+                        if (requestSnapshot.connectionState == ConnectionState.waiting)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 8),
+                            child: LinearProgressIndicator(minHeight: 2),
+                          ),
+                        if (requestSnapshot.hasError)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              'No se pudo actualizar el historial de horas liberadas. Use el botón de actualizar para intentar nuevamente.',
+                              style: const TextStyle(color: AppPalette.warning, fontSize: 11),
+                            ),
+                          ),
+                        const SizedBox(height: 12),
+                        if (declarations.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 12),
+                            child: Text('No hay declaraciones de horario para este período. Cree una declaración desde el botón “Nueva declaración”.', style: TextStyle(color: AppPalette.muted, fontSize: 12)),
+                          ),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: SizedBox(
+                            width: 940,
+                            child: _buildTable(declarations, ownRequests),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ],
             );
@@ -216,7 +270,10 @@ class _PersonalSchedulePanelState extends State<PersonalSchedulePanel> {
   /// Construye la tabla semanal del profesor para el período elegido.
   /// Organiza los días y las franjas con los bloques declarados.
   /// Devuelve la tabla coloreada según el estado de cada horario.
-  Widget _buildTable(List<Declaration> declarations) {
+  Widget _buildTable(
+    List<Declaration> declarations,
+    List<Map<String, dynamic>> ownRequests,
+  ) {
     final rows = <TableRow>[
       TableRow(children: [
         _header('Horario'),
@@ -226,7 +283,7 @@ class _PersonalSchedulePanelState extends State<PersonalSchedulePanel> {
     for (var hour = 7; hour < 20; hour++) {
       rows.add(TableRow(children: [
         _timeCell(hour),
-        ..._days.map((day) => _slotCell(declarations, day, hour)),
+        ..._days.map((day) => _slotCell(declarations, ownRequests, day, hour)),
       ]));
     }
     return Table(
@@ -248,51 +305,331 @@ class _PersonalSchedulePanelState extends State<PersonalSchedulePanel> {
   /// Construye una celda del horario personal.
   /// Determina el color y texto a partir del bloque que ocupa esa franja.
   /// Devuelve el elemento visual que representa el horario.
-  Widget _slotCell(List<Declaration> declarations, String day, int hour) {
+  Widget _slotCell(
+    List<Declaration> declarations,
+    List<Map<String, dynamic>> ownRequests,
+    String day,
+    int hour,
+  ) {
     if (hour == 12) {
       return Container(
         height: 45,
         alignment: Alignment.center,
         color: AppPalette.scheduleBreak,
-        child: const Text('Descanso', style: TextStyle(color: AppPalette.scheduleBreakText, fontSize: 10)),
+        child: const Text(
+          'Descanso',
+          style: TextStyle(color: AppPalette.scheduleBreakText, fontSize: 10),
+        ),
       );
     }
+
     final start = hour * 60;
     final end = (hour + 1) * 60;
-    final entries = <String>[];
+    final activeEntries = <Map<String, dynamic>>[];
+    final releasedEntries = <Map<String, dynamic>>[];
+
     for (final declaration in declarations) {
       for (final appointment in declaration.appointments) {
-        for (final block in appointment.blocks) {
-          final blockStart = _minutes(block.startTime);
-          final blockEnd = _minutes(block.endTime);
-          if (block.day == day && blockStart >= 0 && blockEnd > blockStart && start < blockEnd && end > blockStart) {
-            final location = appointment.workplace.trim().isEmpty ? 'Nombramiento' : appointment.workplace.trim();
-            final exactHours = '${block.startTime}–${block.endTime}';
-            final label = '$location\n$exactHours';
-            if (!entries.contains(label)) entries.add(label);
+        Map<String, dynamic>? matchingRequest;
+        if (appointment.classroomId.trim().isNotEmpty) {
+          final candidates = ownRequests.where((request) =>
+              request['declarationId'] == declaration.id &&
+              request['classroomId'] == appointment.classroomId).toList();
+          candidates.sort((a, b) =>
+              (b['updatedAt'] ?? b['createdAt'] ?? '').toString().compareTo(
+                  (a['updatedAt'] ?? a['createdAt'] ?? '').toString()));
+
+          // Prefiere la solicitud de la versión visible y admite documentos antiguos sin versión.
+          for (final request in candidates) {
+            final requestVersion = (request['declarationVersion'] as num?)?.toInt();
+            if (requestVersion == declaration.version || requestVersion == null) {
+              matchingRequest = request;
+              break;
+            }
           }
+
+          // Si existe una solicitud de otra versión, no recupera bloques antiguos de la declaración.
+          if (candidates.isNotEmpty && matchingRequest == null) continue;
+        }
+
+        final requestStatus = (matchingRequest?['status'] ?? '').toString().toUpperCase();
+        final activeBlocks = matchingRequest == null
+            ? appointment.blocks.map((block) => <String, String>{
+                'day': block.day,
+                'startTime': block.startTime,
+                'endTime': block.endTime,
+              }).toList()
+            : ((matchingRequest['weeklyHours'] as List?) ?? const [])
+                .whereType<Map>()
+                .map((item) => Map<String, String>.from(
+                    item.map((key, value) => MapEntry(key.toString(), value.toString()))))
+                .toList();
+
+        for (final block in activeBlocks) {
+          final blockStart = _minutes(block['startTime'] ?? '');
+          final blockEnd = _minutes(block['endTime'] ?? '');
+          if (block['day'] != day || blockStart < 0 || blockEnd <= blockStart ||
+              start >= blockEnd || end <= blockStart) {
+            continue;
+          }
+
+          final isPending = requestStatus == 'PENDIENTE' ||
+              requestStatus == 'PENDING' ||
+              (requestStatus.isEmpty && declaration.state != 'FINALIZADA');
+          final isReserved = requestStatus == 'APROBADA' ||
+              requestStatus == 'APPROVED' ||
+              (requestStatus.isEmpty && declaration.state == 'FINALIZADA');
+          final location = appointment.workplace.trim().isEmpty
+              ? 'Nombramiento'
+              : appointment.workplace.trim();
+          final label = '$location\n${block['startTime']}–${block['endTime']}';
+          final requestDate = (matchingRequest?['updatedAt'] ??
+                  matchingRequest?['createdAt'] ??
+                  declaration.updatedAt)
+              .toString();
+
+          activeEntries.add({
+            'key': '${appointment.classroomId}|${block['day']}|${block['startTime']}|${block['endTime']}',
+            'label': label,
+            'status': isPending ? 'PENDIENTE' : isReserved ? 'APROBADA' : 'DECLARADA',
+            'sortDate': requestDate,
+          });
+        }
+
+        if (matchingRequest == null) continue;
+        final removed = ((matchingRequest['removedSlots'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item));
+        for (final item in removed) {
+          if (item['day'] != day) continue;
+          final removedStart = _minutes((item['startTime'] ?? '').toString());
+          final removedEnd = _minutes((item['endTime'] ?? '').toString());
+          if (removedStart < 0 || removedEnd <= removedStart ||
+              start >= removedEnd || end <= removedStart) {
+            continue;
+          }
+
+          final removedAt = (item['removedAt'] ?? item['releasedAt'] ?? '').toString();
+          releasedEntries.add({
+            'key': '${matchingRequest['id'] ?? declaration.id}|$removedAt|$day|${item['startTime']}|${item['endTime']}',
+            'day': day,
+            'startTime': (item['startTime'] ?? '').toString(),
+            'endTime': (item['endTime'] ?? '').toString(),
+            'classroom': appointment.workplace,
+            'reason': (item['releaseReason'] ?? item['reason'] ??
+                    matchingRequest['lastRemovalReason'] ?? '')
+                .toString(),
+            'releasedByName': (item['releasedByName'] ?? item['removedByName'] ??
+                    matchingRequest['lastRemovalByName'] ?? '')
+                .toString(),
+            'releasedAt': removedAt,
+          });
         }
       }
     }
-    if (entries.isEmpty) {
+
+    // La solicitud activa siempre prevalece sobre el historial de una liberación anterior.
+    // Así, si el profesor vuelve a solicitar la misma hora, solo se muestra la nueva solicitud.
+    if (activeEntries.isNotEmpty) {
+      activeEntries.sort((a, b) =>
+          (b['sortDate'] ?? '').toString().compareTo((a['sortDate'] ?? '').toString()));
+      final uniqueActive = <String, Map<String, dynamic>>{};
+      for (final entry in activeEntries) {
+        uniqueActive.putIfAbsent(entry['key'].toString(), () => entry);
+      }
+      final visibleEntries = uniqueActive.values.toList();
+      final statuses = visibleEntries.map((item) => item['status'].toString()).toSet();
+      final isPending = statuses.contains('PENDIENTE');
+      final isReserved = statuses.contains('APROBADA');
+      final backgroundColor = isPending
+          ? AppPalette.schedulePending
+          : isReserved
+              ? AppPalette.scheduleReserved
+              : AppPalette.scheduleDeclared;
+      final foregroundColor = isPending
+          ? AppPalette.schedulePendingText
+          : isReserved
+              ? AppPalette.scheduleReservedText
+              : AppPalette.scheduleDeclaredText;
+      final statusLabel = isPending
+          ? 'Pendiente'
+          : isReserved
+              ? 'Reservado'
+              : 'Horario declarado';
+      final labels = visibleEntries
+          .map((item) => item['label'].toString())
+          .take(2)
+          .toList();
+      if (visibleEntries.length > 2) {
+        labels.add('+${visibleEntries.length - 2} más');
+      }
+
       return Container(
         height: 48,
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
         alignment: Alignment.center,
-        color: AppPalette.scheduleFree,
-        child: const Text('Libre', style: TextStyle(color: AppPalette.scheduleFreeText, fontSize: 10.5)),
+        color: backgroundColor,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              statusLabel,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: foregroundColor,
+                fontSize: 9.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              labels.join('\n'),
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: foregroundColor, fontSize: 7.8, height: 1.05),
+            ),
+          ],
+        ),
       );
     }
+
+    if (releasedEntries.isNotEmpty) {
+      final uniqueReleased = <String, Map<String, dynamic>>{};
+      for (final entry in releasedEntries) {
+        uniqueReleased.putIfAbsent(entry['key'].toString(), () => entry);
+      }
+      final releases = uniqueReleased.values.toList()
+        ..sort((a, b) => (b['releasedAt'] ?? '').toString().compareTo(
+            (a['releasedAt'] ?? '').toString()));
+      final first = releases.first;
+      final releaseLabel = '${first['classroom']}\n${first['startTime']}–${first['endTime']}';
+      final subtitle = releases.length > 1
+          ? '$releaseLabel\n+${releases.length - 1} liberación(es)'
+          : releaseLabel;
+
+      return Material(
+        color: AppPalette.scheduleReleased,
+        child: InkWell(
+          onTap: () => _showReleasedDetails(releases),
+          child: Container(
+            height: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+            alignment: Alignment.center,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  'Liberado',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppPalette.scheduleReleasedText,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppPalette.scheduleReleasedText,
+                    fontSize: 7.8,
+                    height: 1.05,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Container(
       height: 48,
-      padding: const EdgeInsets.all(3),
       alignment: Alignment.center,
-      color: AppPalette.scheduleDeclared,
-      child: Text(
-        entries.take(2).join('\n'),
-        textAlign: TextAlign.center,
-        maxLines: 4,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(color: AppPalette.scheduleDeclaredText, fontSize: 8.5, height: 1.1),
+      color: AppPalette.scheduleFree,
+      child: const Text(
+        'Libre',
+        style: TextStyle(color: AppPalette.scheduleFreeText, fontSize: 10.5),
+      ),
+    );
+  }
+
+  /// Muestra los datos de la liberación seleccionada por el profesor.
+  /// Explica el motivo, el responsable y la fecha del cambio de horario.
+  /// Permite consultar el historial sin modificar la declaración original.
+  Future<void> _showReleasedDetails(List<Map<String, dynamic>> releases) async {
+    if (!mounted || releases.isEmpty) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.event_busy_outlined, color: AppPalette.scheduleReleasedText),
+            SizedBox(width: 10),
+            Expanded(child: Text('Horario liberado')),
+          ],
+        ),
+        content: SizedBox(
+          width: 430,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: releases.map((release) {
+                final reason = (release['reason'] ?? '').toString().trim();
+                final releasedBy = (release['releasedByName'] ?? '').toString().trim();
+                final releasedAt = (release['releasedAt'] ?? '').toString().trim();
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppPalette.scheduleReleased,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppPalette.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        (release['classroom'] ?? 'Aula').toString(),
+                        style: const TextStyle(fontWeight: FontWeight.w800, color: AppPalette.ink),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${release['day']} · ${release['startTime']}–${release['endTime']}',
+                        style: const TextStyle(color: AppPalette.ink, fontSize: 12),
+                      ),
+                      const SizedBox(height: 10),
+                      const Text('Motivo de liberación', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11)),
+                      Text(
+                        reason.isEmpty ? 'No se registró un motivo.' : reason,
+                        style: const TextStyle(color: AppPalette.muted, fontSize: 12),
+                      ),
+                      if (releasedBy.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text('Liberado por: $releasedBy', style: const TextStyle(color: AppPalette.muted, fontSize: 11)),
+                      ],
+                      if (releasedAt.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text('Fecha: $releasedAt', style: const TextStyle(color: AppPalette.muted, fontSize: 11)),
+                      ],
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cerrar'),
+          ),
+        ],
       ),
     );
   }

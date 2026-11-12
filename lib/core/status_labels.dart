@@ -22,6 +22,7 @@ class StatusLabels {
         'FINALIZADA' => 'Trámite finalizado',
         'DEVUELTA' => 'Devuelta para corrección',
         'ANULADA' => 'Trámite anulado',
+        'CICLO_CERRADO' => 'Ciclo cerrado',
         '' => 'Sin estado',
         _ => state.replaceAll('_', ' '),
       };
@@ -38,6 +39,7 @@ class StatusLabels {
         'RECIBIDA_RRHH' => AppPalette.secondary,
         'FINALIZADA' => AppPalette.success,
         'DEVUELTA' => AppPalette.danger,
+        'CICLO_CERRADO' => AppPalette.neutral,
         _ => AppPalette.neutral,
       };
 
@@ -57,6 +59,7 @@ class StatusLabels {
         'FINALIZADA' => Icons.check_circle_outline,
         'DEVUELTA' => Icons.assignment_return_outlined,
         'ANULADA' => Icons.block,
+        'CICLO_CERRADO' => Icons.lock_clock_outlined,
         _ => Icons.info_outline,
       };
 
@@ -76,6 +79,7 @@ class StatusLabels {
         'FINALIZADA' => 'El trámite se cerró y queda disponible para consulta.',
         'DEVUELTA' => 'La declaración requiere correcciones indicadas por el superior.',
         'ANULADA' => 'El trámite fue anulado por una persona autorizada.',
+        'CICLO_CERRADO' => 'El ciclo fue eliminado del catálogo. El trámite y sus documentos se conservan como historial.',
         _ => 'Estado actual de la declaración.',
       };
 }
