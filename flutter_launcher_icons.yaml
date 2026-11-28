@@ -1,0 +1,6 @@
+flutter_launcher_icons:
+  android: true
+  image_path: "assets/icon/declarahorario_app_icon.png"
+  adaptive_icon_background: "#00336F"
+  adaptive_icon_foreground: "assets/icon/declarahorario_adaptive_foreground.png"
+  adaptive_icon_foreground_inset: 16

@@ -1,0 +1,26 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userRole() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    match /pdf/{declarationId}/{fileName} {
+      allow read: if signedIn() && (
+        firestore.get(/databases/(default)/documents/declarations/$(declarationId)).data.ownerUid == request.auth.uid
+        || firestore.get(/databases/(default)/documents/declarations/$(declarationId)).data.supervisorUid == request.auth.uid
+        || userRole() in ['hr', 'admin']
+      );
+      allow write: if signedIn()
+        && userRole() in ['hr', 'admin']
+        && fileName == 'final.pdf'
+        && firestore.get(/databases/(default)/documents/declarations/$(declarationId)).data.state == 'FINALIZADA'
+        && request.resource.contentType == 'application/pdf'
+        && request.resource.size < 10485760;
+    }
+  }
+}

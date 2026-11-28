@@ -1,0 +1,34 @@
+DECLARAHORARIO UCR - Correccion puntual de reservas duplicadas
+
+ALCANCE
+- Impide guardar dos reservas que se solapen en la misma aula para el mismo dia, aunque sean profesores o declaraciones distintos.
+- Detecta cruces parciales; por ejemplo, 08:00-11:00 y 10:00-12:00 chocan.
+- Una reserva pendiente o aprobada bloquea. Rechazada o liberada no bloquea.
+- Al guardar un BORRADOR, se crea una reserva provisional minima en classroomAvailability. Por eso guardar el borrador ya aparta esos bloques; solo abrir el formulario no los aparta.
+- La reserva y el borrador se escriben en una transaccion coordinada por classroomLocks para que dos guardados concurrentes no aparten el mismo bloque.
+- Los datos del indice de disponibilidad no incluyen nombre, identificacion, telefono, correo ni observaciones.
+
+ARCHIVOS A REEMPLAZAR
+1) Copie lib/services/declaration_repository.dart en:
+   C:\Users\Personal\Documents\Visual\DeclaraHorario\lib\services\declaration_repository.dart
+2) Publique el contenido completo de firestore.rules desde:
+   Firebase Console > declarahorario-ucr > Firestore Database > Rules.
+   El archivo local firestore.rules tambien se debe conservar en la raiz del proyecto.
+
+ANTES DE CAMBIAR
+- Haga una copia de seguridad del archivo actual declaration_repository.dart y de las reglas que estan publicadas.
+- No agregue estas reglas debajo de las anteriores: reemplace el contenido completo del editor de Rules.
+- No use reglas permisivas como allow read, write: if true.
+
+PRUEBAS MANUALES
+1) Con el profesor A, guarde un borrador en Aula 1, lunes 08:00-11:00.
+2) Con el profesor B, intente guardar Aula 1, lunes 10:00-12:00. Debe rechazarlo con:
+   El aula que solicitaste no está disponible en ese horario o ya fue solicitada.
+3) Con el profesor B, pruebe Aula 1, lunes 11:00-12:00. Ese bloque no se solapa y debería poder guardarse, siempre que no exista otra reserva.
+4) Edite el borrador A y cambie o quite ese bloque. Al guardar, el hold antiguo se marca LIBERADA y deja de bloquear.
+5) Envie un borrador al flujo del superior. Su hold provisional debe convertirse en solicitud formal, sin crear una segunda reserva independiente.
+
+IMPORTANTE
+- La aplicacion exige que classroomAvailabilityMeta/current tenga ready == true para validar. Si no esta listo, entre como administrador en Aulas para que reconstruya el indice y vuelva a intentarlo.
+- La prueba debe ejecutarse con dos cuentas de profesor distintas en la misma sede y la misma aula.
+- No pude ejecutar flutter analyze, flutter test ni publicar estas reglas en el proyecto Firebase real desde este entorno. Las comprobaciones realizadas fueron revisiones estaticas de delimitadores y del criterio de solapamiento; no son una prueba de compilacion ni una prueba integral de Firebase.

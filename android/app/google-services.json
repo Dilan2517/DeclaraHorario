@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1000297939955",
+    "project_id": "declarahorario-ucr",
+    "storage_bucket": "declarahorario-ucr.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1000297939955:android:9151fb39898fec552f0886",
+        "android_client_info": {
+          "package_name": "cr.ac.ucr.declarahorario"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD5f28lpT1Yj4ZUc-Q98UBAPKFOLJGWjfk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
